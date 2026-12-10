@@ -181,8 +181,8 @@
     <string name="ob_bg_body">Jarvis को बैकग्राउंड में चलने दें, ताकि स्क्रीन बंद होने पर भी मैं \"Hey Jarvis\" सुन सकूं।\n\nSamsung, Xiaomi और कुछ दूसरे फ़ोन पर Jarvis की बैटरी सेटिंग को \"Unrestricted\" पर भी सेट करें।</string>
     <string name="continue_anyway">फिर भी आगे बढ़ें</string>
     <string name="ob_dl_title">कान और आवाज़</string>
-    <string name="ob_dl_body">तीन डाउनलोड जो पूरी तरह आपके फ़ोन पर चलते हैं: \"Hey Jarvis\" सुनने वाला, आपके आदेशों के लिए आवाज़ पहचान, और Kokoro, एक स्वाभाविक आवाज़। हो सके तो Wi-Fi इस्तेमाल करें। डाउनलोड होते समय आप आगे बढ़ सकते हैं।</string>
-    <string name="download_all">सब डाउनलोड करें (175 MB)</string>
+    <string name="ob_dl_body">हैंड्स-फ़्री वेक वर्ड के लिए हल्का \"Hey Jarvis\" लिस्नर (17 MB) डाउनलोड करें। क्लाउड वॉइस और स्पीच ऑनलाइन बिना अतिरिक्त डाउनलोड के चलते हैं; नीचे दिए ऑफ़लाइन स्पीच और Kokoro वॉइस वैकल्पिक हैं।</string>
+    <string name="download_all">वेक वर्ड डाउनलोड करें (17 MB)</string>
     <string name="ob_model_title">मेरा दिमाग़ जोड़ें</string>
     <string name="ob_model_body_none">सोचने का काम करने वाला AI चुनें: Claude, OpenAI, या आपके अपने कंप्यूटर पर LM Studio या Ollama वाला मॉडल। आप बाद में और मॉडल जोड़कर किसी एक को मुख्य चुन सकते हैं।</string>
     <string name="ob_model_body">मैं %1$s से सोचूंगा। आप मॉडल पेज पर और मॉडल जोड़ सकते हैं और मुख्य मॉडल बदल सकते हैं।</string>

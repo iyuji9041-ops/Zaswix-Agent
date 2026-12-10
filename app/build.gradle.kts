@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "com.jarvis.assistant"
+    namespace = "com.zaswix.agent"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.jarvis.assistant"
+        applicationId = "com.zaswix.agent"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
