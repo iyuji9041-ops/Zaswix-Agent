@@ -70,10 +70,10 @@ object GeminiModels {
     fun resolve(http: OkHttpClient, config: ProviderConfig): String {
         val cacheKey = config.apiKey.hashCode().toString()
         cache[cacheKey]?.let { (model, at) ->
-            if (SystemClock.elapsedRealtime() - at < CACHE_MS && !isLimited(config, model)) return model
+            if (SystemClock.elapsedRealtime() - at < CACHE_MS && !isUnavailable(config, model) && !isLimited(config, model)) return model
         }
-        val ids = chatModels(http, config)
-        val model = pick(ids.filterNot { isLimited(config, it) }) ?: pick(ids)
+        val available = chatModels(http, config).filterNot { isUnavailable(config, it) }
+        val model = pick(available.filterNot { isLimited(config, it) }) ?: pick(available)
             ?: throw IOException("None of the Gemini models for this key can chat.")
         cache[cacheKey] = model to SystemClock.elapsedRealtime()
         return model
@@ -106,19 +106,40 @@ object GeminiModels {
         return Limit(perDay, delay?.let { (it * 1000).toLong() })
     }
 
+    private const val UNAVAILABLE_MS = 24 * 60 * 60_000L
     private val limited = ConcurrentHashMap<String, Long>()
-    private fun limitKey(config: ProviderConfig, model: String) = "${config.apiKey.hashCode()}|${model.removePrefix("models/")}"
+    private val unavailable = ConcurrentHashMap<String, Long>()
+    private fun modelKey(apiKey: String, model: String) = "${apiKey.hashCode()}|${model.removePrefix("models/")}"
 
     fun markLimited(config: ProviderConfig, model: String, forMs: Long) {
-        limited[limitKey(config, model)] = SystemClock.elapsedRealtime() + forMs
+        limited[modelKey(config.apiKey, model)] = SystemClock.elapsedRealtime() + forMs
     }
 
     fun isLimited(config: ProviderConfig, model: String): Boolean =
-        (limited[limitKey(config, model)] ?: 0L) > SystemClock.elapsedRealtime()
+        (limited[modelKey(config.apiKey, model)] ?: 0L) > SystemClock.elapsedRealtime()
 
-    /** Another chat model for this key that hasn't hit its limit, or null. */
-    fun alternative(http: OkHttpClient, config: ProviderConfig, current: String): String? =
-        pick(chatModels(http, config).filter { it != current.removePrefix("models/") && !isLimited(config, it) })
+    /** Remembers that [model] returned 404 / retired for [config]'s key so future picks skip it. */
+    fun markUnavailable(config: ProviderConfig, model: String) = markUnavailable(config.apiKey, model)
+
+    /** Remembers that [model] returned 404 / retired for [apiKey] and drops cached chat/speech picks. */
+    fun markUnavailable(apiKey: String, model: String) {
+        unavailable[modelKey(apiKey, model)] = SystemClock.elapsedRealtime() + UNAVAILABLE_MS
+        cache.remove(apiKey.hashCode().toString())
+        forgetSpeech(apiKey)
+    }
+
+    fun isUnavailable(config: ProviderConfig, model: String): Boolean = isUnavailable(config.apiKey, model)
+
+    fun isUnavailable(apiKey: String, model: String): Boolean =
+        (unavailable[modelKey(apiKey, model)] ?: 0L) > SystemClock.elapsedRealtime()
+
+    /** Another chat model for this key that is available and hasn't hit its limit, or null. */
+    fun alternative(http: OkHttpClient, config: ProviderConfig, current: String): String? {
+        val currentId = current.removePrefix("models/")
+        return pick(chatModels(http, config).filter {
+            it != currentId && !isUnavailable(config, it) && !isLimited(config, it)
+        })
+    }
 
     /** Milliseconds until the daily allowance comes back (midnight Pacific time). */
     fun untilDailyReset(nowMs: Long = System.currentTimeMillis()): Long {
@@ -154,8 +175,11 @@ object GeminiModels {
     /** The speech model for a Gemini voice whose model is "auto". [base] is the API address (…/v1beta). */
     fun resolveSpeech(http: OkHttpClient, base: String, apiKey: String): String {
         val cacheKey = "tts:" + apiKey.hashCode()
-        cache[cacheKey]?.let { (model, at) -> if (SystemClock.elapsedRealtime() - at < CACHE_MS) return model }
-        val model = pickSpeech(listModels(http, base.trimEnd('/'), apiKey)) ?: throw IOException("This Gemini key has no speech model.")
+        cache[cacheKey]?.let { (model, at) ->
+            if (SystemClock.elapsedRealtime() - at < CACHE_MS && !isUnavailable(apiKey, model)) return model
+        }
+        val model = pickSpeech(listModels(http, base.trimEnd('/'), apiKey).filterNot { isUnavailable(apiKey, it) })
+            ?: throw IOException("This Gemini key has no speech model.")
         cache[cacheKey] = model to SystemClock.elapsedRealtime()
         return model
     }

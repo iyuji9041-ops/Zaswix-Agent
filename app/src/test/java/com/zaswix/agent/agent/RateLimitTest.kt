@@ -24,6 +24,10 @@ class RateLimitTest {
     private val server = MockWebServer()
     private val asked = CopyOnWriteArrayList<String>()
     private var refuse: (model: String, attempt: Int) -> MockResponse? = { _, _ -> null }
+    private var modelsResponse: String =
+        """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/gemini-2.5-flash-lite","supportedGenerationMethods":["generateContent"]},
+        {"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent"]}]}"""
 
     private val perDay = """[{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED",
         "details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}]"""
@@ -34,10 +38,7 @@ class RateLimitTest {
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                if (request.method == "GET") return MockResponse().setBody(
-                    """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},
-                    {"name":"models/gemini-2.5-flash-lite","supportedGenerationMethods":["generateContent"]},
-                    {"name":"models/gemini-2.5-pro","supportedGenerationMethods":["generateContent"]}]}""")
+                if (request.method == "GET") return MockResponse().setBody(modelsResponse)
                 val model = JSONObject(request.body.readUtf8()).getString("model")
                 asked += model
                 refuse(model, asked.count { it == model })?.let { return it }
@@ -103,5 +104,41 @@ class RateLimitTest {
         assertEquals(5_000L, GeminiModels.parseLimit("{}", "5").retryAfterMs)
         val untilReset = GeminiModels.untilDailyReset()
         assertTrue(untilReset in 60_000L..(25 * 3600_000L))
+    }
+
+    @Test
+    fun retired404ModelsAreSkippedAndRememberedAcrossRequests() {
+        modelsResponse = """{"models":[
+            {"name":"models/gemini-4-argon","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-4-carbon","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}
+        ]}"""
+        refuse = { model, _ ->
+            if (model == "gemini-4-argon") MockResponse().setResponseCode(404).setBody("""{"error":{"code":404,"message":"no longer available"}}""")
+            else null
+        }
+        val reply = session("key-retired").send("hi", emptyList()).text
+        assertEquals(listOf("gemini-4-argon", "gemini-4-carbon"), asked.toList())
+        assertEquals("Hello from gemini-4-carbon", reply)
+        // Next request immediately skips the retired model without hitting 404 again.
+        asked.clear()
+        assertEquals("Hello from gemini-4-carbon", session("key-retired").send("hi again", emptyList()).text)
+        assertEquals(listOf("gemini-4-carbon"), asked.toList())
+    }
+
+    @Test
+    fun multiple404ModelsKeepSwitchingUntilAWorkingOneResponds() {
+        modelsResponse = """{"models":[
+            {"name":"models/gemini-4-argon","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-4-carbon","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}
+        ]}"""
+        refuse = { model, _ ->
+            if (model in setOf("gemini-4-argon", "gemini-4-carbon")) MockResponse().setResponseCode(404).setBody("{}")
+            else null
+        }
+        val reply = session("key-multi-retired").send("hi", emptyList()).text
+        assertEquals(listOf("gemini-4-argon", "gemini-4-carbon", "gemini-2.5-flash"), asked.toList())
+        assertEquals("Hello from gemini-2.5-flash", reply)
     }
 }

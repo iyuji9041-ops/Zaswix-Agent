@@ -213,7 +213,7 @@ class OpenAiCompatibleSession(
         if (gemini && GeminiModels.isAuto(model)) model = GeminiModels.resolve(http, config)
         // A model that hit its limit earlier (today's allowance, or this minute's) is skipped, not asked again.
         else if (gemini && GeminiModels.isLimited(config, model)) runCatching { GeminiModels.alternative(http, config, model) }.getOrNull()?.let { model = it }
-        var retried = false
+        var notFoundSwitches = 0
         var switches = 0
         var waits = 0
         while (true) {
@@ -229,15 +229,16 @@ class OpenAiCompatibleSession(
             activeCall.set(call)
             if (cancelled.get()) call.cancel()
             val response = call.execute()
-            if (response.code == 404 && gemini && !retried) {
+            if (response.code == 404 && gemini && notFoundSwitches < MAX_NOT_FOUND_SWITCHES) {
                 val retired = model
-                GeminiModels.forget(config)
+                GeminiModels.markUnavailable(config, retired)
                 val replacement = runCatching { GeminiModels.resolve(http, config) }.getOrNull()
                 if (replacement != null && replacement != retired) {
                     response.close()
                     Log.w("JarvisAPI", "Gemini model $retired is unavailable; using $replacement")
+                    status?.invoke("$retired is unavailable, switching to $replacement…")
                     model = replacement
-                    retried = true
+                    notFoundSwitches++
                     continue
                 }
             }
@@ -315,6 +316,8 @@ class OpenAiCompatibleSession(
         private const val KEEP_FULL_OBSERVATIONS = 3
         /** How many other Gemini models to try when one hits its limit. */
         private const val MAX_MODEL_SWITCHES = 3
+        /** How many unavailable/retired (404) Gemini models to skip before giving up. */
+        private const val MAX_NOT_FOUND_SWITCHES = 5
         /** The longest wait for a per-minute limit before giving up; the user is waiting for an answer. */
         private const val MAX_RATE_WAIT_MS = 30_000L
         private const val DEFAULT_RATE_WAIT_MS = 10_000L

@@ -209,7 +209,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
     }
 
     private fun problem(c: CloudVoiceConfig, code: Int, body: String): String {
-        if (c.id == "gemini" && code == 404) GeminiModels.forgetSpeech(c.apiKey)
+        if (c.id == "gemini" && code == 404) GeminiModels.markUnavailable(c.apiKey, c.model)
         val detail = runCatching {
             val o = JSONObject(body)
             o.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
