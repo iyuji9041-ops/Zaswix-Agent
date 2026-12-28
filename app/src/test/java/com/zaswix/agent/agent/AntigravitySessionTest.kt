@@ -2,7 +2,12 @@ package com.zaswix.agent.agent
 
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class AntigravitySessionTest {
     @Test fun cleansMarkdownCodeAndUrlsForSpeech() {
         val raw = "Check **weather**:\n```bash\ncurl foo\n```\nSee https://example.com/a and `temp`!"

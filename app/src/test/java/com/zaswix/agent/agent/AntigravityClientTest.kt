@@ -1,64 +1,71 @@
 package com.zaswix.agent.agent
 
-import com.sun.net.httpserver.HttpServer
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
-import java.net.InetSocketAddress
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class AntigravityClientTest {
-    private lateinit var server: HttpServer
+    private val server = MockWebServer()
     private lateinit var baseUrl: String
-    private var lastCsrf: String? = null
-    private var lastPath: String? = null
-    private var lastBody: String? = null
+    @Volatile private var lastCsrf: String? = null
+    @Volatile private var lastPath: String? = null
+    @Volatile private var lastBody: String? = null
 
     @Before fun setUp() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        val port = server.address.port
-        baseUrl = "http://localhost:$port"
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path.orEmpty()
+                lastPath = path
+                lastCsrf = request.getHeader("x-codeium-csrf-token")
+                lastBody = request.body.readUtf8()
 
-        server.createContext("/") { ex ->
-            val path = ex.requestURI.path
-            lastPath = path
-            lastCsrf = ex.requestHeaders.getFirst("x-codeium-csrf-token")
-            lastBody = ex.requestBody.bufferedReader().readText()
-
-            val (code, body) = when (path) {
-                "/" -> {
-                    ex.responseHeaders.add("x-codeium-csrf-token", "test-csrf-123")
-                    200 to "<html>ok</html>"
+                return when (path) {
+                    "/" -> MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("x-codeium-csrf-token", "test-csrf-123")
+                        .setBody("<html>ok</html>")
+                    "/exa.language_server_pb.LanguageServerService/GetAuthStatus" ->
+                        jsonResponse("""{"authResult":{"hasValidAuth":true,"uiMessage":"Signed in"}}""")
+                    "/exa.language_server_pb.LanguageServerService/Login" ->
+                        jsonResponse("""{"authResult":{"hasValidAuth":false,"verificationRequired":{"verificationUrl":"https://accounts.google.com/o/oauth2/auth?x=1"}}}""")
+                    "/exa.language_server_pb.LanguageServerService/GetUserStatus" ->
+                        jsonResponse("""{"userStatus":{"name":"Santosh","email":"s@example.com"}}""")
+                    "/exa.language_server_pb.LanguageServerService/AuthLogout" ->
+                        jsonResponse("{}")
+                    "/exa.language_server_pb.LanguageServerService/StartCascade" ->
+                        jsonResponse("""{"cascadeId":"cas-42"}""")
+                    "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage" ->
+                        jsonResponse("{}")
+                    "/exa.language_server_pb.LanguageServerService/GetCascadeTrajectorySteps" ->
+                        jsonResponse("""{"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Aaj dhoop rahegi."}}]}""")
+                    "/exa.language_server_pb.LanguageServerService/CancelCascadeInvocation" ->
+                        jsonResponse("{}")
+                    else -> MockResponse().setResponseCode(404).setBody("{}")
                 }
-                "/exa.language_server_pb.LanguageServerService/GetAuthStatus" ->
-                    200 to """{"authResult":{"hasValidAuth":true,"uiMessage":"Signed in"}}"""
-                "/exa.language_server_pb.LanguageServerService/Login" ->
-                    200 to """{"authResult":{"hasValidAuth":false,"verificationRequired":{"verificationUrl":"https://accounts.google.com/o/oauth2/auth?x=1"}}}"""
-                "/exa.language_server_pb.LanguageServerService/GetUserStatus" ->
-                    200 to """{"userStatus":{"name":"Santosh","email":"s@example.com"}}"""
-                "/exa.language_server_pb.LanguageServerService/AuthLogout" ->
-                    200 to "{}"
-                "/exa.language_server_pb.LanguageServerService/StartCascade" ->
-                    200 to """{"cascadeId":"cas-42"}"""
-                "/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage" ->
-                    200 to "{}"
-                "/exa.language_server_pb.LanguageServerService/GetCascadeTrajectorySteps" ->
-                    200 to """{"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"Aaj dhoop rahegi."}}]}"""
-                "/exa.language_server_pb.LanguageServerService/CancelCascadeInvocation" ->
-                    200 to "{}"
-                else -> 404 to "{}"
             }
-            val bytes = body.toByteArray()
-            ex.responseHeaders.add("Content-Type", "application/json")
-            ex.sendResponseHeaders(code, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
         }
         server.start()
+        baseUrl = server.url("/").toString().trimEnd('/')
     }
 
+    private fun jsonResponse(body: String) = MockResponse()
+        .setResponseCode(200)
+        .addHeader("Content-Type", "application/json")
+        .setBody(body)
+
     @After fun tearDown() {
-        server.stop(0)
+        server.shutdown()
     }
 
     @Test fun extractsCsrfFromHeaderJsonAndHtml() {
