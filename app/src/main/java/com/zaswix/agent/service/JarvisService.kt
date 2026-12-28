@@ -221,7 +221,7 @@ class JarvisService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (startFailed) return START_NOT_STICKY
+        if (startFailed || destroyed) return START_NOT_STICKY
         when (intent?.action) {
             ACTION_STOP_TASK -> {
                 cancelForeground()
@@ -296,8 +296,8 @@ class JarvisService : Service() {
 
     override fun onDestroy() {
         destroyed = true
-        unregisterReceiver(screenOff)
-        privacyPrefs.unregisterOnSharedPreferenceChangeListener(modeChanged)
+        runCatching { unregisterReceiver(screenOff) }
+        runCatching { privacyPrefs.unregisterOnSharedPreferenceChangeListener(modeChanged) }
         running = false
         phase = Phase.OFF
         status = "Offline"
@@ -515,10 +515,8 @@ class JarvisService : Service() {
             )
         }
 
-        var lastError = ""
-        var limitMessage: String? = null
-        // The first model's problem is the one worth saying, not that a fallback after it wasn't ready.
-        fun note(error: String) { if (lastError.isEmpty()) lastError = error }
+        val errors = mutableListOf<String>()
+        var allLimited = true
         for ((index, profile) in models.withIndex()) {
             if (isStale(id)) {
                 return AgentResult(false, "Cancelled.")
@@ -526,7 +524,8 @@ class JarvisService : Service() {
 
             val config = profile.toConfig()
             if (config.preset.needsKey && config.apiKey.isBlank()) {
-                note("${profile.name} has no API key")
+                errors += "${profile.name} has no API key"
+                allLimited = false
                 continue
             }
 
@@ -535,13 +534,18 @@ class JarvisService : Service() {
                 main.post { if (!isStale(id) && !destroyed) update(text) }
             }
             if (!usable) {
-                note(if (Endpoints.isLoopback(profile.baseUrl)) aiRouter.localFailureHint() else "${profile.name} isn't reachable")
+                errors += if (Endpoints.isLoopback(profile.baseUrl)) aiRouter.localFailureHint() else "${profile.name} isn't reachable"
+                allLimited = false
                 continue
             }
 
             try {
                 main.post {
-                    if (!isStale(id) && !destroyed) update("Thinking with ${profile.name}…")
+                    if (!isStale(id) && !destroyed) {
+                        val msg = if (index > 0) "${models[index - 1].name} failed, switching to ${profile.name}…"
+                        else "Thinking with ${profile.name}…"
+                        update(msg)
+                    }
                 }
 
                 // Notes the user asked Jarvis to keep go in the message, not the system prompt, so the system prompt stays cacheable.
@@ -550,6 +554,7 @@ class JarvisService : Service() {
                 val message = if (memory.isEmpty()) task else "$memory\n\n$task"
 
                 val session = Llm.newSession(config, chatPrompt(settings.speechLanguage), emptyList())
+                session.setHasFallback(index < models.lastIndex)
                 session.onStatus { text -> main.post { if (!isStale(id) && !destroyed) update(text) } }
 
                 session.seedHistory(earlier)
@@ -572,7 +577,9 @@ class JarvisService : Service() {
                     if (activeSession === session) activeSession = null
                 }
                 if (turn.toolCalls.isNotEmpty()) {
-                    note("${profile.name} unexpectedly returned a tool call")
+                    aiRouter.report(profile, false)
+                    errors += "${profile.name} unexpectedly returned a tool call"
+                    allLimited = false
                     continue
                 }
 
@@ -584,8 +591,9 @@ class JarvisService : Service() {
                     return AgentResult(true, reply)
                 }
                 dropStreamer()
-
-                note(turn.stopNote ?: "${profile.name} returned an empty reply")
+                aiRouter.report(profile, false)
+                errors += turn.stopNote ?: "${profile.name} returned an empty reply"
+                allLimited = false
             } catch (e: Throwable) {
                 history.step(id, "The model request failed.")
                 if (isStale(id)) {
@@ -594,14 +602,15 @@ class JarvisService : Service() {
                 dropStreamer()
                 aiRouter.report(profile, false)
                 Log.e(TAG, "chat failed with ${profile.name}", e)
-                if (e is RateLimited) limitMessage = e.message
-                note(e.message ?: "Connection failed")
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: "Connection failed"
+                errors += if (e is RateLimited) msg else "${profile.name}: ${msg.take(200)}"
+                if (e !is RateLimited) allLimited = false
             }
         }
 
-        return AgentResult(
-            false, limitMessage ?: "I couldn't reach any of your AI models. $lastError"
-        )
+        val summary = if (allLimited && errors.size == 1) errors.first()
+        else "I couldn't reach any of your AI models. ${errors.joinToString(" | ")}"
+        return AgentResult(false, summary)
     }
 
     /**
@@ -1197,8 +1206,9 @@ class JarvisService : Service() {
             State.LISTENING_COMMAND -> Phase.LISTENING
             State.WORKING -> Phase.WORKING
         }
-        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
-        statusListener?.invoke(text)
+        runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(text)) }
+        if (Looper.myLooper() == Looper.getMainLooper()) statusListener?.invoke(text)
+        else main.post { statusListener?.invoke(text) }
     }
 
     private fun createChannel() {
@@ -1290,8 +1300,13 @@ class JarvisService : Service() {
             }
             Settings(context).switchedOn = true
             val intent = Intent(context, JarvisService::class.java).setAction(action).putExtra(EXTRA_TASK, task)
-            ContextCompat.startForegroundService(context, intent)
-            return true
+            return try {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "could not start foreground service", e)
+                false
+            }
         }
 
         /** Turns Jarvis off and keeps it off until the user turns it on again. */

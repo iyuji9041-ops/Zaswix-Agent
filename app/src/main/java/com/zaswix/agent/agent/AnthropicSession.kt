@@ -31,6 +31,12 @@ internal class AnthropicSession(
     private val client: AnthropicClient = AnthropicClientImpl(ClientOptions.builder()
         .baseUrl(AnthropicTransport.ORIGIN).httpClient(transport).build())
 
+    private var model = config.model
+    override val activeModel: String get() = model
+    @Volatile private var status: ((String) -> Unit)? = null
+    override fun onStatus(listener: (String) -> Unit) { status = listener }
+    private val modelsHttp by lazy { okhttp3.OkHttpClient() }
+
     override fun cancel() = transport.close()
 
     private val tools: List<Tool> = toolSpecs.map { spec ->
@@ -87,28 +93,60 @@ internal class AnthropicSession(
         if (userText != null) blocks += ContentBlockParam.ofText(TextBlockParam.builder().text(userText).build())
         history += MessageParam.builder().role(MessageParam.Role.USER).contentOfBlockParams(blocks).build()
 
-        val params = MessageCreateParams.builder()
-            .model(config.model)
-            .maxTokens(16000L)
-            .system(system)
-            .messages(history)
-            // Top-level auto caching: the growing history is re-sent every step, so cache it.
-            .cacheControl(CacheControlEphemeral.builder().build())
-            .apply {
-                tools.forEach { addTool(it) }
-                if (config.effort.isNotBlank()) {
-                    outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.of(config.effort)).build())
-                }
-                if (config.model in SERVER_FALLBACK_MODELS) {
-                    // If a safety classifier declines the request, let the API retry it on a
-                    // suitable model instead of stopping the task.
-                    putAdditionalHeader("anthropic-beta", "server-side-fallback-2026-07-01")
-                    putAdditionalBodyProperty("fallbacks", JsonValue.from("default"))
+        if (com.zaswix.agent.ai.ProviderModels.isAuto(model)) {
+            model = com.zaswix.agent.ai.ProviderModels.resolve(modelsHttp, config)
+            status?.invoke("Using $model…")
+        }
+
+        val tried = mutableSetOf<String>()
+        var switches = 0
+        val response = whileLoop@ run {
+            while (true) {
+                tried += model
+                val params = MessageCreateParams.builder()
+                    .model(model)
+                    .maxTokens(16000L)
+                    .system(system)
+                    .messages(history)
+                    // Top-level auto caching: the growing history is re-sent every step, so cache it.
+                    .cacheControl(CacheControlEphemeral.builder().build())
+                    .apply {
+                        tools.forEach { addTool(it) }
+                        if (config.effort.isNotBlank()) {
+                            outputConfig(OutputConfig.builder().effort(OutputConfig.Effort.of(config.effort)).build())
+                        }
+                        if (model in SERVER_FALLBACK_MODELS) {
+                            // If a safety classifier declines the request, let the API retry it on a
+                            // suitable model instead of stopping the task.
+                            putAdditionalHeader("anthropic-beta", "server-side-fallback-2026-07-01")
+                            putAdditionalBodyProperty("fallbacks", JsonValue.from("default"))
+                        }
+                    }
+                    .build()
+                try {
+                    return@run client.messages().create(params)
+                } catch (e: com.anthropic.errors.AnthropicServiceException) {
+                    val code = e.statusCode()
+                    if (switches < 5 && (code == 404 || code == 429 || com.zaswix.agent.ai.ProviderModels.isModelError(code, e.message.orEmpty()))) {
+                        if (code == 429) com.zaswix.agent.ai.ProviderModels.markLimited(config, model, 60_000L)
+                        else com.zaswix.agent.ai.ProviderModels.markUnavailable(config, model)
+                        val other = runCatching {
+                            com.zaswix.agent.ai.ProviderModels.alternative(modelsHttp, config, model, exclude = tried)
+                        }.getOrNull()
+                        if (other != null && other !in tried) {
+                            status?.invoke("$model is unavailable, switching to $other…")
+                            model = other
+                            switches++
+                            continue
+                        }
+                    }
+                    if (code == 429) throw RateLimited("Claude is getting too many requests from your key right now. Give it a minute and try again.")
+                    throw e
                 }
             }
-            .build()
-
-        val response = client.messages().create(params)
+            @Suppress("UNREACHABLE_CODE")
+            error("unreachable")
+        }
         history += response.toParam()
 
         if (response.stopReason().getOrNull() == StopReason.REFUSAL) {

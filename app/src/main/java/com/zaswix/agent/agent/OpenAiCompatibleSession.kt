@@ -47,8 +47,12 @@ class OpenAiCompatibleSession(
         )
         .build()
 
-    /** The model asked for. "auto" for Gemini becomes a real model on the first request (see [GeminiModels]). */
+    /** The model asked for. "auto" becomes a real model on the first request (see [GeminiModels] / [ProviderModels]). */
     private var model = config.model
+    override val activeModel: String get() = model
+
+    @Volatile private var hasFallbackProvider = false
+    override fun setHasFallback(hasFallback: Boolean) { hasFallbackProvider = hasFallback }
 
     private val cancelled = AtomicBoolean(false)
     private val activeCall = AtomicReference<Call?>(null)
@@ -175,17 +179,21 @@ class OpenAiCompatibleSession(
         val startedAt = SystemClock.elapsedRealtime()
         var firstTokenAt = 0L
         val text = StringBuilder()
+        var sawSse = false
+        val rawFallback = StringBuilder()
         try {
             execute(stream = true).use { resp ->
                 if (!resp.isSuccessful) {
                     val err = resp.body?.string().orEmpty()
-                    Log.e("JarvisAPI", "HTTP ${resp.code}: $err")
+                    Log.e("JarvisAPI", "HTTP ${resp.code} from ${config.preset.label}")
                     throw IOException("HTTP ${resp.code} from ${config.preset.label}: ${err.take(500)}")
                 }
                 val reader = (resp.body ?: throw IOException("Empty response")).byteStream().bufferedReader()
                 while (true) {
                     if (cancelled.get()) throw IOException("Cancelled")
                     val line = reader.readLine() ?: break
+                    if (line.startsWith("data:")) sawSse = true
+                    else if (!sawSse && rawFallback.length < 4096) rawFallback.append(line)
                     val event = SseParser.parseLine(line)
                     if (event is SseParser.Event.Done) break
                     if (event is SseParser.Event.Text) {
@@ -198,6 +206,18 @@ class OpenAiCompatibleSession(
         } finally {
             activeCall.set(null)
         }
+        // Some OpenAI-compatible providers answer with a plain JSON error/body instead of SSE even when stream=true.
+        if (!sawSse && rawFallback.isNotEmpty()) {
+            val parsed = runCatching { JSONObject(rawFallback.toString()) }.getOrNull()
+            val errMsg = parsed?.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }
+            if (errMsg != null) throw IOException("${config.preset.label}: ${errMsg.take(300)}")
+            val fallbackText = parsed?.optJSONArray("choices")?.optJSONObject(0)
+                ?.optJSONObject("message")?.optString("content")?.takeIf { it.isNotBlank() }
+            if (fallbackText != null) {
+                text.append(fallbackText)
+                onText(fallbackText)
+            }
+        }
         val now = SystemClock.elapsedRealtime()
         Log.i("JarvisTiming", "stream provider=${config.preset.label} firstToken=${if (firstTokenAt > 0) firstTokenAt - startedAt else -1}ms total=${now - startedAt}ms chars=${text.length}")
         messages += JSONObject().put("role", "assistant").put("content", text.toString())
@@ -205,18 +225,26 @@ class OpenAiCompatibleSession(
     }
 
     /**
-     * Sends the conversation and returns the response, still open. For Gemini, "auto" is resolved first, and a model that
-     * no longer exists (HTTP 404) is swapped for a supported one and the request is sent once more.
+     * Sends the conversation and returns the response, still open. "auto" is resolved from the provider's model list,
+     * and retired (404 / decommissioned), zero-quota (429 limit: 0), credit-gated (402), or overloaded (503) models are
+     * swapped for another supported model without looping.
      */
     private fun execute(stream: Boolean): okhttp3.Response {
         val gemini = GeminiModels.isGemini(config)
-        if (gemini && GeminiModels.isAuto(model)) model = GeminiModels.resolve(http, config)
-        // A model that hit its limit earlier (today's allowance, or this minute's) is skipped, not asked again.
-        else if (gemini && GeminiModels.isLimited(config, model)) runCatching { GeminiModels.alternative(http, config, model) }.getOrNull()?.let { model = it }
-        var notFoundSwitches = 0
-        var switches = 0
+        val autoDiscover = config.runtimeClient == null && (gemini || config.preset.needsKey || com.zaswix.agent.ai.ProviderModels.isAuto(model))
+        if (autoDiscover && com.zaswix.agent.ai.ProviderModels.isAuto(model)) {
+            model = com.zaswix.agent.ai.ProviderModels.resolve(http, config)
+            status?.invoke("Using $model…")
+        } else if (autoDiscover && com.zaswix.agent.ai.ProviderModels.isLimited(config, model)) {
+            runCatching { com.zaswix.agent.ai.ProviderModels.alternative(http, config, model) }.getOrNull()?.let { model = it }
+        } else if (autoDiscover && com.zaswix.agent.ai.ProviderModels.isUnavailable(config, model)) {
+            runCatching { com.zaswix.agent.ai.ProviderModels.resolve(http, config) }.getOrNull()?.let { model = it }
+        }
+        val tried = mutableSetOf<String>()
+        var modelSwitches = 0
         var waits = 0
         while (true) {
+            tried += model.removePrefix("models/")
             val bodyText = buildBody(stream).toString()
             Log.i("JarvisTiming", "request provider=${config.preset.label} model=$model stream=$stream local=$onPhone promptChars=${bodyText.length}")
             val request = Request.Builder()
@@ -229,37 +257,65 @@ class OpenAiCompatibleSession(
             activeCall.set(call)
             if (cancelled.get()) call.cancel()
             val response = call.execute()
-            if (response.code == 404 && gemini && notFoundSwitches < MAX_NOT_FOUND_SWITCHES) {
-                val retired = model
-                GeminiModels.markUnavailable(config, retired)
-                val replacement = runCatching { GeminiModels.resolve(http, config) }.getOrNull()
-                if (replacement != null && replacement != retired) {
+            val code = response.code
+            if (autoDiscover && modelSwitches < MAX_MODEL_SWITCHES && code in setOf(400, 402, 403, 404, 410, 422)) {
+                val errBody = runCatching { response.peekBody(32 * 1024).string() }.getOrDefault("")
+                val switchable = code == 402 && config.preset.id == "openrouter" ||
+                    com.zaswix.agent.ai.ProviderModels.isModelError(code, errBody)
+                if (switchable) {
+                    val retired = model
+                    if (code != 402) com.zaswix.agent.ai.ProviderModels.markUnavailable(config, retired)
+                    val replacement = runCatching {
+                        com.zaswix.agent.ai.ProviderModels.alternative(http, config, retired, exclude = tried)
+                    }.getOrNull()
+                    if (replacement != null && replacement.removePrefix("models/") !in tried) {
+                        response.close()
+                        Log.w("JarvisAPI", "${config.preset.label} model $retired failed ($code); switching to $replacement")
+                        status?.invoke("$retired is unavailable, switching to $replacement…")
+                        model = replacement
+                        modelSwitches++
+                        continue
+                    }
+                }
+            }
+            if (autoDiscover && code == 503 && modelSwitches < MAX_MODEL_SWITCHES) {
+                val busy = model
+                val other = runCatching {
+                    com.zaswix.agent.ai.ProviderModels.alternative(http, config, busy, exclude = tried)
+                }.getOrNull()
+                if (other != null && other.removePrefix("models/") !in tried) {
                     response.close()
-                    Log.w("JarvisAPI", "Gemini model $retired is unavailable; using $replacement")
-                    status?.invoke("$retired is unavailable, switching to $replacement…")
-                    model = replacement
-                    notFoundSwitches++
+                    Log.w("JarvisAPI", "${config.preset.label} model $busy overloaded (503); switching to $other")
+                    status?.invoke("$busy is busy, switching to $other…")
+                    model = other
+                    modelSwitches++
                     continue
                 }
             }
-            if (response.code == 429) {
+            if (code == 429) {
                 val body = runCatching { response.peekBody(64 * 1024).string() }.getOrDefault("")
                 val limit = GeminiModels.parseLimit(body, response.header("Retry-After"))
-                if (gemini && switches < MAX_MODEL_SWITCHES) {
-                    // Each Gemini model has its own allowance: move to another one instead of stopping.
-                    GeminiModels.markLimited(config, model, if (limit.perDay) GeminiModels.untilDailyReset() else limit.retryAfterMs ?: 60_000L)
-                    val other = runCatching { GeminiModels.alternative(http, config, model) }.getOrNull()
-                    if (other != null) {
+                if (autoDiscover && modelSwitches < MAX_MODEL_SWITCHES) {
+                    if (limit.zeroQuota) {
+                        com.zaswix.agent.ai.ProviderModels.markUnavailable(config, model)
+                    } else {
+                        val ms = if (limit.perDay) GeminiModels.untilDailyReset() else limit.retryAfterMs ?: 60_000L
+                        com.zaswix.agent.ai.ProviderModels.markLimited(config, model, ms)
+                    }
+                    val other = runCatching {
+                        com.zaswix.agent.ai.ProviderModels.alternative(http, config, model, exclude = tried)
+                    }.getOrNull()
+                    if (other != null && other.removePrefix("models/") !in tried) {
                         response.close()
-                        Log.w("JarvisAPI", "Gemini model $model hit its limit; using $other")
+                        Log.w("JarvisAPI", "${config.preset.label} model $model hit its limit; switching to $other")
                         status?.invoke("$model reached its limit, switching to $other…")
                         model = other
-                        switches++
+                        modelSwitches++
                         continue
                     }
                 }
                 val wait = limit.retryAfterMs ?: DEFAULT_RATE_WAIT_MS
-                if (!limit.perDay && waits == 0 && wait <= MAX_RATE_WAIT_MS) {
+                if (!hasFallbackProvider && !limit.perDay && !limit.zeroQuota && waits == 0 && wait <= MAX_RATE_WAIT_MS) {
                     response.close()
                     status?.invoke("Rate limit reached, trying again in ${(wait + 999) / 1000} seconds…")
                     pause(wait)
@@ -269,6 +325,7 @@ class OpenAiCompatibleSession(
                 response.close()
                 throw RateLimited(
                     if (gemini) GeminiModels.limitMessage(limit)
+                    else if (limit.perDay) "${config.preset.label} has reached its daily limit. Switch to another provider or try again later."
                     else "${config.preset.label} is getting too many requests from your key right now. Give it a minute and try again.",
                 )
             }
@@ -314,10 +371,8 @@ class OpenAiCompatibleSession(
 
     companion object {
         private const val KEEP_FULL_OBSERVATIONS = 3
-        /** How many other Gemini models to try when one hits its limit. */
-        private const val MAX_MODEL_SWITCHES = 3
-        /** How many unavailable/retired (404) Gemini models to skip before giving up. */
-        private const val MAX_NOT_FOUND_SWITCHES = 5
+        /** How many other models to try when one is retired, zero-quota, overloaded, or rate-limited. */
+        private const val MAX_MODEL_SWITCHES = 10
         /** The longest wait for a per-minute limit before giving up; the user is waiting for an answer. */
         private const val MAX_RATE_WAIT_MS = 30_000L
         private const val DEFAULT_RATE_WAIT_MS = 10_000L

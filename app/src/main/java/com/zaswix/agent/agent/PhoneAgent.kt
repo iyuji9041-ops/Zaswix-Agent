@@ -82,33 +82,36 @@ class PhoneAgent(
             )
         }
 
-        var lastError = ""
-        var limitMessage: String? = null
+        val errors = mutableListOf<String>()
+        var allLimited = true
         for ((index, profile) in models.withIndex()) {
             val config = profile.toConfig()
             if (config.preset.needsKey && config.apiKey.isBlank()) {
-                if (lastError.isEmpty()) lastError = "${profile.name} has no API key"
+                errors += "${profile.name} has no API key"
+                allLimited = false
                 continue
             }
             if (!gate.ready(profile, hasAlternative = index < models.lastIndex) { host.status(it) }) {
-                if (lastError.isEmpty()) lastError = "${profile.name} isn't running"
+                errors += "${profile.name} isn't running"
+                allLimited = false
                 continue
             }
             if (index > 0) host.status("${models[index - 1].name} failed, switching to ${profile.name}…")
-            when (val outcome = runWith(a11y, task, profile, config, takingOver = index > 0)) {
+            when (val outcome = runWith(a11y, task, profile, config, takingOver = index > 0, hasFallback = index < models.lastIndex)) {
                 is Outcome.Done -> {
                     gate.report(profile, true)
                     return outcome.result
                 }
                 is Outcome.ModelFailed -> {
                     gate.report(profile, false)
-                    // The first model's problem is the one worth saying, not that a fallback wasn't ready.
-                    if (lastError.isEmpty() || outcome.limited) lastError = outcome.message
-                    if (outcome.limited) limitMessage = outcome.message
+                    errors += outcome.message
+                    if (!outcome.limited) allLimited = false
                 }
             }
         }
-        return AgentResult(false, limitMessage ?: "I couldn't reach any of your AI models. $lastError")
+        val summary = if (allLimited && errors.size == 1) errors.first()
+        else "I couldn't reach any of your AI models. ${errors.joinToString(" | ")}"
+        return AgentResult(false, summary)
     }
 
     private sealed interface Outcome {
@@ -116,11 +119,19 @@ class PhoneAgent(
         data class ModelFailed(val message: String, val limited: Boolean = false) : Outcome
     }
 
-    private fun runWith(a11y: JarvisAccessibilityService, task: String, profile: ModelProfile, config: ProviderConfig, takingOver: Boolean): Outcome {
+    private fun runWith(
+        a11y: JarvisAccessibilityService,
+        task: String,
+        profile: ModelProfile,
+        config: ProviderConfig,
+        takingOver: Boolean,
+        hasFallback: Boolean = false,
+    ): Outcome {
         val name = profile.name
         compact = Endpoints.isLoopback(config.baseUrl)
         val sessionStartedAt = android.os.SystemClock.elapsedRealtime()
         val session = Llm.newSession(config, staticPrompt(compact, settings.confirmSensitive), toolSpecs(compact, canScreenshot))
+        session.setHasFallback(hasFallback)
         session.onStatus { host.status(it) }
         Log.i(TAG, "session_create=${android.os.SystemClock.elapsedRealtime() - sessionStartedAt}ms")
         host.attachSession(session)

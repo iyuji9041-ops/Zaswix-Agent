@@ -106,8 +106,8 @@ class ModelEditActivity : AppCompatActivity() {
         }
         ui.baseUrlLayout.error = null
         val key = if (preset.needsKey || preset.id == "custom") ui.apiKey.text.toString().trim() else ""
-        // Gemini picks its own model when the field is left empty or says "auto".
-        val model = ui.model.text.toString().trim().ifBlank { if (preset.id == "gemini") GeminiModels.AUTO else "" }
+        // Leave model empty or "auto" to pick a working model automatically from the provider's API.
+        val model = ui.model.text.toString().trim().ifBlank { com.zaswix.agent.ai.ProviderModels.AUTO }
         if (preset.needsKey && key.isBlank()) { ui.apiKeyLayout.error = getString(R.string.paste_api_key); return null }
         if (model.isBlank()) { ui.model.error = getString(R.string.enter_model_id); return null }
         return ModelProfile(
@@ -135,12 +135,13 @@ class ModelEditActivity : AppCompatActivity() {
         Thread {
             val result = runCatching { Llm.test(profile.toConfig()) }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 ui.testButton.isEnabled = true
                 ui.testButton.setText(R.string.test_connection)
                 ui.testResult.visibility = View.VISIBLE
                 result.onSuccess {
                     ui.testResult.setTextColor(color(R.color.ok))
-                    ui.testResult.text = getString(R.string.test_ok, profile.name, it.take(60))
+                    ui.testResult.text = getString(R.string.test_ok, profile.name, it.take(100))
                 }.onFailure {
                     ui.testResult.setTextColor(color(R.color.danger))
                     ui.testResult.text = "✗ ${it.message?.take(300) ?: it.javaClass.simpleName}"

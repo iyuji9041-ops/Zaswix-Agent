@@ -7,6 +7,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 /**
  * Picks a Gemini model by itself, so adding a Gemini key is enough. The model "auto" (the default for new Gemini models)
@@ -24,6 +25,8 @@ object GeminiModels {
     private val NOT_FOR_CHAT = listOf(
         "tts", "image", "embedding", "embed", "live", "audio", "native", "vision", "aqa", "computer-use", "robotics",
         "learnlm", "gemma", "imagen", "veo", "exp-", "-exp", "thinking", "deep-research",
+        "nano-banana", "transcribe", "lyria", "medgemma", "shieldgemma", "omni", "customtools", "realtime", "rerank",
+        "moderation",
     )
 
     /**
@@ -56,23 +59,33 @@ object GeminiModels {
     private val cache = ConcurrentHashMap<String, Pair<String, Long>>()
     private const val CACHE_MS = 6 * 60 * 60_000L
 
+    private fun keyId(apiKey: String) = ProviderModels.keyId(apiKey)
+
+    private fun fastClient(http: OkHttpClient): OkHttpClient = http.newBuilder()
+        .followRedirects(false)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
     /** The speech model already picked for [apiKey], if it was picked recently. */
     fun cachedSpeech(apiKey: String): String? =
-        cache["tts:" + apiKey.hashCode()]?.takeIf { SystemClock.elapsedRealtime() - it.second < CACHE_MS }?.first
+        cache["tts:" + keyId(apiKey)]?.takeIf { SystemClock.elapsedRealtime() - it.second < CACHE_MS }?.first
 
     /** Forgets the speech model picked for [apiKey] (it stopped working). */
-    fun forgetSpeech(apiKey: String) { cache.remove("tts:" + apiKey.hashCode()) }
+    fun forgetSpeech(apiKey: String) { cache.remove("tts:" + keyId(apiKey)) }
 
     /** Forgets the model picked for [config]'s key (it stopped working), so the next [resolve] asks Google again. */
-    fun forget(config: ProviderConfig) { cache.remove(config.apiKey.hashCode().toString()) }
+    fun forget(config: ProviderConfig) { cache.remove(keyId(config.apiKey)) }
 
     /** The model to use for [config]: the best one the key can use that hasn't hit its limit. Throws when there is none. */
-    fun resolve(http: OkHttpClient, config: ProviderConfig): String {
-        val cacheKey = config.apiKey.hashCode().toString()
+    fun resolve(http: OkHttpClient, config: ProviderConfig, exclude: Set<String> = emptySet()): String {
+        val cacheKey = keyId(config.apiKey)
         cache[cacheKey]?.let { (model, at) ->
-            if (SystemClock.elapsedRealtime() - at < CACHE_MS && !isUnavailable(config, model) && !isLimited(config, model)) return model
+            if (SystemClock.elapsedRealtime() - at < CACHE_MS &&
+                model !in exclude && !isUnavailable(config, model) && !isLimited(config, model)
+            ) return model
         }
-        val available = chatModels(http, config).filterNot { isUnavailable(config, it) }
+        val available = chatModels(http, config).filterNot { it in exclude || isUnavailable(config, it) }
         val model = pick(available.filterNot { isLimited(config, it) }) ?: pick(available)
             ?: throw IOException("None of the Gemini models for this key can chat.")
         cache[cacheKey] = model to SystemClock.elapsedRealtime()
@@ -81,11 +94,12 @@ object GeminiModels {
 
     /** The models [config]'s key can generate content with, fetched once every few hours. */
     private fun chatModels(http: OkHttpClient, config: ProviderConfig): List<String> {
-        val key = config.apiKey.hashCode().toString()
+        val key = keyId(config.apiKey)
         lists[key]?.let { (ids, at) -> if (SystemClock.elapsedRealtime() - at < CACHE_MS) return ids }
         // The OpenAI-compatible address ends in /openai; the model list with each model's abilities is next to it.
-        val ids = listModels(http, config.baseUrl.trimEnd('/').removeSuffix("/openai"), config.apiKey).map { it.removePrefix("models/") }
-        lists[key] = ids to SystemClock.elapsedRealtime()
+        val ids = listModels(fastClient(http), config.baseUrl.trimEnd('/').removeSuffix("/openai"), config.apiKey)
+            .map { it.removePrefix("models/") }
+        if (ids.isNotEmpty()) lists[key] = ids to SystemClock.elapsedRealtime()
         return ids
     }
     private val lists = ConcurrentHashMap<String, Pair<List<String>, Long>>()
@@ -96,20 +110,31 @@ object GeminiModels {
     // request per step, so a busy day can use a model up. Another Gemini model has its own allowance, so Jarvis moves to
     // it instead of stopping.
 
-    /** What a "429 Too Many Requests" said: whether the daily allowance is gone, and how long to wait if it said. */
-    data class Limit(val perDay: Boolean, val retryAfterMs: Long?)
+    /** What a "429 Too Many Requests" said: whether the daily allowance is gone, how long to wait, and whether quota is 0. */
+    data class Limit(val perDay: Boolean, val retryAfterMs: Long?, val zeroQuota: Boolean = false)
 
     fun parseLimit(body: String, retryAfterHeader: String?): Limit {
-        val perDay = Regex("""per\s*day|PerDay""", RegexOption.IGNORE_CASE).containsMatchIn(body)
-        val delay = Regex(""""retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"""").find(body)?.groupValues?.get(1)?.toDoubleOrNull()
-            ?: retryAfterHeader?.trim()?.toDoubleOrNull()
-        return Limit(perDay, delay?.let { (it * 1000).toLong() })
+        val zeroQuota = Regex("""\blimit\s*[:=]\s*0\b""", RegexOption.IGNORE_CASE).containsMatchIn(body)
+        val perDay = zeroQuota || Regex("""per\s*day|PerDay|\b(TPD|RPD)\b""", RegexOption.IGNORE_CASE).containsMatchIn(body)
+        val delayMs = Regex(""""retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"""").find(body)?.groupValues?.get(1)?.toDoubleOrNull()?.let { (it * 1000).toLong() }
+            ?: parseTryAgainMs(body)
+            ?: retryAfterHeader?.trim()?.toDoubleOrNull()?.let { (it * 1000).toLong() }
+        return Limit(perDay, delayMs, zeroQuota)
+    }
+
+    private fun parseTryAgainMs(body: String): Long? {
+        val m = Regex("""try again in\s+(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?""", RegexOption.IGNORE_CASE).find(body) ?: return null
+        val h = m.groupValues[1].toLongOrNull() ?: 0L
+        val min = m.groupValues[2].toLongOrNull() ?: 0L
+        val sec = m.groupValues[3].toDoubleOrNull() ?: 0.0
+        val totalMs = ((h * 3600 + min * 60 + sec) * 1000).toLong()
+        return totalMs.takeIf { it > 0L }
     }
 
     private const val UNAVAILABLE_MS = 24 * 60 * 60_000L
     private val limited = ConcurrentHashMap<String, Long>()
     private val unavailable = ConcurrentHashMap<String, Long>()
-    private fun modelKey(apiKey: String, model: String) = "${apiKey.hashCode()}|${model.removePrefix("models/")}"
+    private fun modelKey(apiKey: String, model: String) = "${keyId(apiKey)}|${model.removePrefix("models/")}"
 
     fun markLimited(config: ProviderConfig, model: String, forMs: Long) {
         limited[modelKey(config.apiKey, model)] = SystemClock.elapsedRealtime() + forMs
@@ -118,13 +143,13 @@ object GeminiModels {
     fun isLimited(config: ProviderConfig, model: String): Boolean =
         (limited[modelKey(config.apiKey, model)] ?: 0L) > SystemClock.elapsedRealtime()
 
-    /** Remembers that [model] returned 404 / retired for [config]'s key so future picks skip it. */
+    /** Remembers that [model] returned 404 / retired / zero-quota for [config]'s key so future picks skip it. */
     fun markUnavailable(config: ProviderConfig, model: String) = markUnavailable(config.apiKey, model)
 
-    /** Remembers that [model] returned 404 / retired for [apiKey] and drops cached chat/speech picks. */
+    /** Remembers that [model] returned 404 / retired / zero-quota for [apiKey] and drops cached chat/speech picks. */
     fun markUnavailable(apiKey: String, model: String) {
         unavailable[modelKey(apiKey, model)] = SystemClock.elapsedRealtime() + UNAVAILABLE_MS
-        cache.remove(apiKey.hashCode().toString())
+        cache.remove(keyId(apiKey))
         forgetSpeech(apiKey)
     }
 
@@ -134,10 +159,10 @@ object GeminiModels {
         (unavailable[modelKey(apiKey, model)] ?: 0L) > SystemClock.elapsedRealtime()
 
     /** Another chat model for this key that is available and hasn't hit its limit, or null. */
-    fun alternative(http: OkHttpClient, config: ProviderConfig, current: String): String? {
-        val currentId = current.removePrefix("models/")
+    fun alternative(http: OkHttpClient, config: ProviderConfig, current: String, exclude: Set<String> = emptySet()): String? {
+        val skip = exclude + current.removePrefix("models/")
         return pick(chatModels(http, config).filter {
-            it != currentId && !isUnavailable(config, it) && !isLimited(config, it)
+            it !in skip && !isUnavailable(config, it) && !isLimited(config, it)
         })
     }
 
@@ -151,11 +176,14 @@ object GeminiModels {
         return (c.timeInMillis - nowMs).coerceAtLeast(60_000L)
     }
 
-    /** What Jarvis says when every model is out of requests. */
-    fun limitMessage(limit: Limit): String =
-        if (limit.perDay) "Your Gemini key has used up today's free requests on every model it can use. They come back at " +
+    /** What Jarvis says when every model is out of requests or has no free-tier quota. */
+    fun limitMessage(limit: Limit): String = when {
+        limit.zeroQuota -> "This Gemini key has no free-tier quota on the available models (limit: 0). " +
+            "Enable billing for the key or add another provider (like Groq or OpenAI) in Jarvis."
+        limit.perDay -> "Your Gemini key has used up today's free requests on every model it can use. They come back at " +
             "midnight Pacific time. A paid Gemini key, or a second model in Jarvis, avoids this."
-        else "Gemini is getting too many requests from your key right now. Give it a minute and try again."
+        else -> "Gemini is getting too many requests from your key right now. Give it a minute and try again."
+    }
 
     /**
      * The best speech model among [ids] ("gemini-2.5-flash-preview-tts"): stable before preview, the newest version, then
@@ -174,11 +202,11 @@ object GeminiModels {
 
     /** The speech model for a Gemini voice whose model is "auto". [base] is the API address (…/v1beta). */
     fun resolveSpeech(http: OkHttpClient, base: String, apiKey: String): String {
-        val cacheKey = "tts:" + apiKey.hashCode()
+        val cacheKey = "tts:" + keyId(apiKey)
         cache[cacheKey]?.let { (model, at) ->
             if (SystemClock.elapsedRealtime() - at < CACHE_MS && !isUnavailable(apiKey, model)) return model
         }
-        val model = pickSpeech(listModels(http, base.trimEnd('/'), apiKey).filterNot { isUnavailable(apiKey, it) })
+        val model = pickSpeech(listModels(fastClient(http), base.trimEnd('/'), apiKey).filterNot { isUnavailable(apiKey, it) })
             ?: throw IOException("This Gemini key has no speech model.")
         cache[cacheKey] = model to SystemClock.elapsedRealtime()
         return model

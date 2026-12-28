@@ -6,6 +6,7 @@ import android.util.Log
 import com.zaswix.agent.CloudVoiceConfig
 import com.zaswix.agent.ai.GeminiModels
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -159,19 +160,43 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
                         .put("responseModalities", org.json.JSONArray().put("AUDIO"))
                         .put("speechConfig", JSONObject().put("voiceConfig", JSONObject()
                             .put("prebuiltVoiceConfig", JSONObject().put("voiceName", c.voice.ifBlank { "Charon" })))))
+                val safeModel = safePathSegment(c.model, "model")
+                val url = okhttp3.HttpUrl.Builder().apply {
+                    val base = c.baseUrl.trimEnd('/')
+                    val parsed = okhttp3.HttpUrl.Companion.run { base.toHttpUrl() }
+                    scheme(parsed.scheme)
+                    host(parsed.host)
+                    port(parsed.port)
+                    parsed.pathSegments.filter { it.isNotEmpty() }.forEach(::addPathSegment)
+                    addPathSegment("models")
+                    addPathSegment("$safeModel:generateContent")
+                }.build()
                 Request.Builder()
-                    .url("${c.baseUrl}/models/${c.model}:generateContent")
+                    .url(url)
                     .header("x-goog-api-key", c.apiKey)
                     .post(body.toString().toRequestBody(json))
                     .build() to 24000
             }
             "elevenlabs" -> {
+                val safeVoice = safePathSegment(c.voice, "voice ID")
                 val body = JSONObject()
                     .put("text", text)
                     .put("model_id", c.model)
                     .put("voice_settings", JSONObject().put("speed", speed.coerceIn(0.7f, 1.2f).toDouble()))
+                val url = okhttp3.HttpUrl.Builder().apply {
+                    val base = c.baseUrl.trimEnd('/')
+                    val parsed = okhttp3.HttpUrl.Companion.run { base.toHttpUrl() }
+                    scheme(parsed.scheme)
+                    host(parsed.host)
+                    port(parsed.port)
+                    parsed.pathSegments.filter { it.isNotEmpty() }.forEach(::addPathSegment)
+                    addPathSegment("text-to-speech")
+                    addPathSegment(safeVoice)
+                    addPathSegment("stream")
+                    addQueryParameter("output_format", "pcm_24000")
+                }.build()
                 Request.Builder()
-                    .url("${c.baseUrl}/text-to-speech/${c.voice}/stream?output_format=pcm_24000")
+                    .url(url)
                     .header("xi-api-key", c.apiKey)
                     .post(body.toString().toRequestBody(json))
                     .build() to 24000
@@ -225,6 +250,14 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
             else -> "error $code"
         }
         return "${name(c)}: $hint. $detail".trim()
+    }
+
+    private fun safePathSegment(raw: String, label: String): String {
+        val value = raw.trim()
+        require(value.isNotEmpty() && !value.contains('/') && !value.contains('\\') && !value.contains('?') && !value.contains('#') && value != "." && value != ".." && !value.contains("..")) {
+            "Invalid $label."
+        }
+        return value
     }
 
     private fun name(c: CloudVoiceConfig) = com.zaswix.agent.CLOUD_VOICES.firstOrNull { it.id == c.id }?.name ?: c.id

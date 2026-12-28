@@ -37,6 +37,12 @@ interface ChatSession {
     /** Progress worth showing while a request waits (a rate limit, a switch to another model). */
     fun onStatus(listener: (String) -> Unit) {}
 
+    /** Tells the session whether another provider can take over immediately if this one is rate-limited. */
+    fun setHasFallback(hasFallback: Boolean) {}
+
+    /** The model actually used for this session (after resolving "auto" or falling back). */
+    val activeModel: String get() = ""
+
     /** Cancel an in-flight request when supported by the provider. */
     fun cancel() {}
 
@@ -58,8 +64,11 @@ object Llm {
     /** Sends a tiny request to check the address, key and model. Returns the reply text; throws on failure. */
     fun test(config: ProviderConfig): String {
         val ping = ToolSpec("ping", "Reply received.", obj("ok" to bool("Always true."), required = listOf("ok")))
-        val turn = newSession(config, "You are being tested. Reply with the single word OK.", listOf(ping)).send("Say OK.", emptyList())
-        return turn.text.ifBlank { if (turn.toolCalls.isNotEmpty()) "OK (tool call)" else turn.stopNote ?: "OK" }
+        val session = newSession(config, "You are being tested. Reply with the single word OK.", listOf(ping))
+        val turn = session.send("Say OK.", emptyList())
+        val reply = turn.text.ifBlank { if (turn.toolCalls.isNotEmpty()) "OK (tool call)" else turn.stopNote ?: "OK" }
+        val picked = session.activeModel
+        return if (picked.isNotBlank() && com.zaswix.agent.ai.ProviderModels.isAuto(config.model)) "$reply ($picked)" else reply
     }
 
     fun newSession(config: ProviderConfig, system: String, tools: List<ToolSpec>): ChatSession {

@@ -65,7 +65,7 @@ class HomeFragment : Fragment() {
         super.onResume()
         if (_ui == null) return
         ui.reactor.animate = true
-        JarvisService.statusListener = { if (_ui != null) refresh() }
+        JarvisService.statusListener = { activity?.runOnUiThread { if (_ui != null && isAdded) refresh() } }
         refresh()
     }
 
@@ -80,7 +80,8 @@ class HomeFragment : Fragment() {
     }
 
     private fun refresh() {
-        val ctx = requireContext()
+        val ctx = context ?: return
+        if (_ui == null) return
         ui.wakeExample.text = getString(R.string.wake_example, settings.wakePromptPhrase)
         val running = JarvisService.running
         val phase = if (running) JarvisService.phase else Phase.OFF
@@ -121,21 +122,34 @@ class HomeFragment : Fragment() {
     }
 
     private fun runTypedCommand() {
-        val task = ui.commandInput.text.toString().trim()
+        val task = ui.commandInput.text?.toString()?.trim().orEmpty()
         if (task.isEmpty()) return
-        // Get out of the way so the agent can use the phone.
         if (startJarvis(JarvisService.ACTION_RUN, task)) {
             ui.commandInput.setText("")
-            requireActivity().moveTaskToBack(true)
+            val hasA11y = com.zaswix.agent.accessibility.JarvisAccessibilityService.instance != null
+            if (shouldMoveToBack(task, hasA11y)) {
+                // Get out of the way only when phone control is actually going to operate another app.
+                activity?.moveTaskToBack(true)
+            } else {
+                // Hide the keyboard and stay on Home so chat replies and errors are visible instead of looking like a crash.
+                val imm = context?.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                imm?.hideSoftInputFromWindow(ui.commandInput.windowToken, 0)
+            }
         }
     }
 
     private fun startJarvis(action: String? = null, task: String? = null): Boolean {
-        val started = JarvisService.start(requireContext(), action, task)
+        val ctx = context ?: return false
+        val started = JarvisService.start(ctx, action, task)
         if (!started) {
-            Toast.makeText(requireContext(), getString(R.string.needs_mic), Toast.LENGTH_LONG).show()
-            requireActivity().requestPermissions(Setup.PERMISSIONS, 1)
+            Toast.makeText(ctx, getString(R.string.needs_mic), Toast.LENGTH_LONG).show()
+            activity?.requestPermissions(Setup.PERMISSIONS, 1)
         }
         return started
+    }
+
+    companion object {
+        fun shouldMoveToBack(task: String, hasAccessibility: Boolean): Boolean =
+            hasAccessibility && !com.zaswix.agent.router.TaskRouting.isConversation(task)
     }
 }
