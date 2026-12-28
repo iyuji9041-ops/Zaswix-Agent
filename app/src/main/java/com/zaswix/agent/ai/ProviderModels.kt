@@ -236,10 +236,10 @@ object ProviderModels {
         val sk = scopeKey(config.preset.id, config.baseUrl, config.apiKey)
         lists[sk]?.let { (ids, at) -> if (SystemClock.elapsedRealtime() - at < CACHE_MS) return ids }
         val client = fastClient(http)
-        val ids = if (config.preset.kind == ApiKind.ANTHROPIC) {
-            listAnthropicModels(client, config.baseUrl, config.apiKey)
-        } else {
-            listOpenAiCompatibleModels(client, config.baseUrl, config.apiKey, config.preset.label)
+        val ids = when (config.preset.kind) {
+            ApiKind.ANTIGRAVITY -> return emptyList()
+            ApiKind.ANTHROPIC -> listAnthropicModels(client, config.baseUrl, config.apiKey)
+            ApiKind.OPENAI_COMPATIBLE -> listOpenAiCompatibleModels(client, config.baseUrl, config.apiKey, config.preset.label)
         }
         if (ids.isEmpty()) throw IOException("${config.preset.label} returned no models.")
         lists[sk] = ids to SystemClock.elapsedRealtime()

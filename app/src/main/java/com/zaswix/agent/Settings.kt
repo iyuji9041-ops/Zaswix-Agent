@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** The kind of wire API a provider speaks. */
-enum class ApiKind { ANTHROPIC, OPENAI_COMPATIBLE }
+enum class ApiKind { ANTHROPIC, OPENAI_COMPATIBLE, ANTIGRAVITY }
 
 /** A built-in provider preset. Every field except [kind] can be overridden by the user. */
 data class ProviderPreset(
@@ -22,6 +22,7 @@ data class ProviderPreset(
 )
 
 val PROVIDERS = listOf(
+    ProviderPreset("antigravity", "Antigravity (Google Sign-In)", ApiKind.ANTIGRAVITY, "http://localhost:1235", "auto", false),
     ProviderPreset("anthropic", "Claude (Anthropic)", ApiKind.ANTHROPIC, "https://api.anthropic.com", "auto", true),
     ProviderPreset("openai", "OpenAI", ApiKind.OPENAI_COMPATIBLE, "https://api.openai.com/v1", "auto", true),
     ProviderPreset("lmstudio", "LM Studio (local)", ApiKind.OPENAI_COMPATIBLE, "https://192.168.1.100:1234/v1", "local-model", false),

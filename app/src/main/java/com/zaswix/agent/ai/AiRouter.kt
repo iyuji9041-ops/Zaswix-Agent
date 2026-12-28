@@ -39,16 +39,20 @@ class AiRouter(
         val saved = settings.modelsInOrder().filter { it.id != RuntimeConfig.BUILTIN_PROFILE_ID }.let { if (settings.fallbackEnabled) it else it.take(1) }
         val all = listOfNotNull(embedded) + saved
         val byId = all.associateBy { it.id }
-        val candidates = all.map { Candidate(it.id, Endpoints.isLocal(it.baseUrl)) }
+        val candidates = all.map { Candidate(it.id, it.preset.kind != com.zaswix.agent.ApiKind.ANTIGRAVITY && Endpoints.isLocal(it.baseUrl)) }
         val ordered = RoutePolicy.order(candidates, settings.aiMode, Connectivity.isOnline(context), kind, task, breaker)
         return ordered.mapNotNull { byId[it.id] }
     }
 
     override fun ready(profile: ModelProfile, hasAlternative: Boolean, status: (String) -> Unit): Boolean {
         if (profile.runtimeClient != null) return builtinReady(hasAlternative, status)
-        if (settings.aiMode == AiMode.OFFLINE || !Endpoints.secure(profile.toConfig().baseUrl)) {
+        val config = profile.toConfig()
+        if (settings.aiMode == AiMode.OFFLINE || !Endpoints.allowed(config.preset.kind, config.baseUrl)) {
             status("This model needs a trusted HTTPS address and an online mode.")
             return false
+        }
+        if (config.preset.kind == com.zaswix.agent.ApiKind.ANTIGRAVITY) {
+            return server.prepareHub(config.baseUrl, hasAlternative, status)
         }
         if (!Endpoints.isLoopback(profile.baseUrl)) return true
         return server.prepare(profile.baseUrl, hasAlternative, status)
