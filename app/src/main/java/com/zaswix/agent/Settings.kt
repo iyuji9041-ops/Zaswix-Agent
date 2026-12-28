@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /** The kind of wire API a provider speaks. */
-enum class ApiKind { ANTHROPIC, OPENAI_COMPATIBLE }
+enum class ApiKind { ANTHROPIC, OPENAI_COMPATIBLE, ANTIGRAVITY }
 
 /** A built-in provider preset. Every field except [kind] can be overridden by the user. */
 data class ProviderPreset(
@@ -30,6 +30,7 @@ val PROVIDERS = listOf(
     // "auto": Jarvis picks the newest supported model from the provider API (see GeminiModels / ProviderModels).
     ProviderPreset("gemini", "Google Gemini", ApiKind.OPENAI_COMPATIBLE, "https://generativelanguage.googleapis.com/v1beta/openai", "auto", true),
     ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "auto", true),
+    ProviderPreset("antigravity", "Antigravity (Google Sign-In)", ApiKind.ANTIGRAVITY, "http://localhost:1235", "auto", false),
     ProviderPreset("custom", "Custom (OpenAI-compatible)", ApiKind.OPENAI_COMPATIBLE, "https://localhost:8080/v1", "", false),
 )
 

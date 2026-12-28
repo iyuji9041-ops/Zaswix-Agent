@@ -242,4 +242,16 @@
     <string name="steps_load_failed">Couldn’t load the recorded steps.</string>
     <string name="no_steps">No steps were recorded for this task.</string>
     <string name="step_of">Step %1$d of %2$d\n\n%3$s</string>
+    <string name="help_antigravity">Runs Google Antigravity locally inside Termux (no API key needed). Tap Setup &amp; Start, then Sign in with Google.</string>
+    <string name="agy_status_checking">Checking Antigravity hub…</string>
+    <string name="agy_status_hub_stopped">Hub is not running on localhost:1235.</string>
+    <string name="agy_status_signed_out">Hub is running. Sign in with Google to activate.</string>
+    <string name="agy_status_signed_in">Signed in as %1$s</string>
+    <string name="agy_status_signed_in_generic">Signed in with Google</string>
+    <string name="agy_setup_start">Setup &amp; Start in Termux</string>
+    <string name="agy_sign_in">Sign in with Google</string>
+    <string name="agy_sign_out">Sign out</string>
+    <string name="agy_signing_in">Opening Google sign-in… finish login in your browser.</string>
+    <string name="agy_termux_missing">Install Termux and grant Jarvis the Run commands permission first.</string>
+    <string name="agy_termux_started">Started setup in Termux. Come back once it finishes.</string>
 </resources>

@@ -16,6 +16,15 @@ object Endpoints {
         return u.isHttps && u.username.isEmpty() && u.password.isEmpty() && u.query == null && u.fragment == null
     }
 
+    /** Plain HTTP is permitted strictly for loopback Antigravity hubs; every other provider requires HTTPS. */
+    fun allowed(kind: com.zaswix.agent.ApiKind, url: String): Boolean {
+        if (kind == com.zaswix.agent.ApiKind.ANTIGRAVITY) {
+            val u = url.toHttpUrlOrNull() ?: return false
+            return isLoopback(url) && u.username.isEmpty() && u.password.isEmpty() && u.query == null && u.fragment == null
+        }
+        return secure(url)
+    }
+
     fun credentialOrigin(url: String): String? {
         val u = url.toHttpUrlOrNull() ?: return null
         return "${u.scheme}://${u.host}:${u.port}"

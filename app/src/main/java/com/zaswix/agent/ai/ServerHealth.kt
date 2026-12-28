@@ -31,4 +31,28 @@ object ServerHealth {
             conn?.disconnect()
         }
     }
+
+    /** Antigravity's `agy --hub` listens on `/` and may reply 401/403 before CSRF handshake. */
+    fun checkHub(origin: String, timeoutMs: Int = 700): State {
+        var conn: HttpURLConnection? = null
+        return try {
+            val c = URL("$origin/").openConnection() as HttpURLConnection
+            conn = c
+            c.instanceFollowRedirects = false
+            c.connectTimeout = timeoutMs
+            c.readTimeout = timeoutMs
+            c.useCaches = false
+            when (c.responseCode) {
+                in 200..299, 401, 403, 404, 405 -> State.OK
+                503 -> State.LOADING
+                else -> State.DOWN
+            }
+        } catch (_: IOException) {
+            State.DOWN
+        } catch (_: RuntimeException) {
+            State.DOWN
+        } finally {
+            conn?.disconnect()
+        }
+    }
 }
