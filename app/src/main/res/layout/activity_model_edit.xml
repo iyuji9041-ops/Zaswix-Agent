@@ -238,6 +238,40 @@
                             tools:ignore="HardcodedText" />
 
                         <com.google.android.material.button.MaterialButton
+                            android:id="@+id/agyPickModelButton"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/agy_pick_model"
+                            android:visibility="gone"
+                            app:cornerRadius="12dp"
+                            tools:ignore="HardcodedText" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/agyUsageButton"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/agy_check_usage"
+                            android:visibility="gone"
+                            app:cornerRadius="12dp"
+                            tools:ignore="HardcodedText" />
+
+                        <TextView
+                            android:id="@+id/agyUsageText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:fontFamily="monospace"
+                            android:textColor="@color/text_dim"
+                            android:textSize="12sp"
+                            android:visibility="gone"
+                            tools:text="Tokens: 9966"
+                            tools:visibility="visible" />
+
+                        <com.google.android.material.button.MaterialButton
                             android:id="@+id/agySignOutButton"
                             style="@style/Widget.Material3.Button.OutlinedButton"
                             android:layout_width="match_parent"

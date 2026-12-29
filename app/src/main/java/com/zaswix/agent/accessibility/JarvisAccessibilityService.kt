@@ -37,6 +37,7 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     /** The task island shown at the top of the screen while Jarvis works. */
     val island by lazy { com.zaswix.agent.ui.TaskIsland(this) }
+    private val cursor by lazy { CursorOverlay(this) }
 
     override fun onServiceConnected() {
         instance = this
@@ -52,6 +53,7 @@ class JarvisAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        runCatching { cursor.close() }
         runCatching { island.hide() }
         if (instance === this) instance = null
         super.onDestroy()
@@ -123,21 +125,26 @@ class JarvisAccessibilityService : AccessibilityService() {
         val node = element(id)
         val label = node.text?.toString()?.ifBlank { null } ?: node.contentDescription?.toString().orEmpty()
         if (!canAct()) return "Task stopped."
+        val bounds = Rect().also { node.getBoundsInScreen(it) }
         if (node.isEditable) {
+            cursor.animateTap(bounds.exactCenterX(), bounds.exactCenterY())
             return if (node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) || node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
                 "Tapped text field." else "Could not focus field."
         }
         if (SensitiveActions.needsConfirmation(label) && !confirmed) return waitForUserTap(node, label, canAct)
+        cursor.animateTap(bounds.exactCenterX(), bounds.exactCenterY())
         // Lists often make the row clickable, not the text inside it.
         var target: AccessibilityNodeInfo? = node
         while (target != null && !target.isClickable) target = target.parent
         if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Tapped [$id]."
-        val b = Rect().also { node.getBoundsInScreen(it) }
-        return if (tapAt(b.exactCenterX(), b.exactCenterY())) "Tapped [$id]." else "Tap on [$id] failed."
+        return if (tapAt(bounds.exactCenterX(), bounds.exactCenterY(), animate = false)) "Tapped [$id]." else "Tap on [$id] failed."
     }
 
     /** A plain tap at a screen point, for controls that ignore the accessibility click. */
-    private fun tapAt(x: Float, y: Float): Boolean = gesture(Path().apply { moveTo(x, y); lineTo(x + 1, y + 1) }, 60)
+    private fun tapAt(x: Float, y: Float, animate: Boolean = true): Boolean {
+        if (animate) cursor.animateTap(x, y)
+        return gesture(Path().apply { moveTo(x, y); lineTo(x + 1, y + 1) }, 60)
+    }
 
     /** The label of the smallest listed element under the point (x, y), for checking what a tap there would press. */
     fun labelAt(x: Float, y: Float): String {
@@ -152,16 +159,19 @@ class JarvisAccessibilityService : AccessibilityService() {
 
     fun longPress(id: Int): String {
         val node = element(id)
+        val b = Rect().also { node.getBoundsInScreen(it) }
+        cursor.animateTap(b.exactCenterX(), b.exactCenterY(), longPress = true)
         var target: AccessibilityNodeInfo? = node
         while (target != null && !target.isLongClickable) target = target.parent
         if (target != null && target.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return "Long-pressed [$id]."
-        val b = Rect().also { node.getBoundsInScreen(it) }
         return if (gesture(Path().apply { moveTo(b.exactCenterX(), b.exactCenterY()); lineTo(b.exactCenterX() + 1, b.exactCenterY() + 1) }, 800))
             "Long-pressed [$id]." else "Long press failed."
     }
 
-    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
-        gesture(Path().apply { moveTo(x1, y1); lineTo(x2, y2) }, durationMs)
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
+        cursor.animateSwipe(x1, y1, x2, y2, durationMs)
+        return gesture(Path().apply { moveTo(x1, y1); lineTo(x2, y2) }, durationMs)
+    }
 
     private fun gesture(path: Path, durationMs: Long): Boolean {
         requireUnlocked()

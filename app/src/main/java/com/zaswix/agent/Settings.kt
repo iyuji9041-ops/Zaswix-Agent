@@ -30,6 +30,7 @@ val PROVIDERS = listOf(
     // "auto": Jarvis picks the newest supported model from the provider API (see GeminiModels / ProviderModels).
     ProviderPreset("gemini", "Google Gemini", ApiKind.OPENAI_COMPATIBLE, "https://generativelanguage.googleapis.com/v1beta/openai", "auto", true),
     ProviderPreset("groq", "Groq", ApiKind.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "auto", true),
+    ProviderPreset("deepseek", "DeepSeek", ApiKind.OPENAI_COMPATIBLE, "https://api.deepseek.com/v1", "auto", true),
     ProviderPreset("antigravity", "Antigravity (Google Sign-In)", ApiKind.ANTIGRAVITY, "http://localhost:1235", "auto", false),
     ProviderPreset("custom", "Custom (OpenAI-compatible)", ApiKind.OPENAI_COMPATIBLE, "https://localhost:8080/v1", "", false),
 )
@@ -54,7 +55,8 @@ data class ModelProfile(
             !fixed && providerId != "custom" -> ""
             else -> apiKey.trim()
         }
-        return ProviderConfig(preset, url, key, model.trim(), if (preset.kind == ApiKind.ANTHROPIC) effort else "", runtimeClient)
+        val keepEffort = preset.kind == ApiKind.ANTHROPIC || preset.kind == ApiKind.ANTIGRAVITY
+        return ProviderConfig(preset, url, key, model.trim(), if (keepEffort) effort else "", runtimeClient)
     }
 
     fun toJson(): JSONObject = JSONObject()
@@ -98,6 +100,11 @@ class Settings(context: Context) {
     var allowScreenshots: Boolean
         get() = prefs.getBoolean("screenshots", true) // on by default, as in the first versions
         set(v) = prefs.edit().putBoolean("screenshots", v).apply()
+
+    /** Shows a glowing Skydive-style animated cursor + ripple when Jarvis taps or swipes the screen. */
+    var showAgentCursor: Boolean
+        get() = prefs.getBoolean("show_agent_cursor", true)
+        set(v) = prefs.edit().putBoolean("show_agent_cursor", v).apply()
 
     var customWakePhrase: String
         get() = prefs.getString("custom_wake_phrase", "").orEmpty()

@@ -122,4 +122,25 @@ class EmbeddedAgyRuntimeTest {
         assertEquals("1", env["AGY_NO_UPDATE_PROMPT"])
         assertEquals("1", env["CI"])
     }
+
+    @Test fun parsesModelsUsageAndTokenStats() {
+        val modelsOut = """
+            ERROR: logging before google.Init: Initialized timezone
+            Available models:
+            - gemini-2.5-pro    Recommended
+            * claude-sonnet-4.6
+        """.trimIndent()
+        assertEquals(listOf("gemini-2.5-pro", "claude-sonnet-4.6"), EmbeddedAgyRuntime.parseModelsOutput(modelsOut))
+
+        val usageOut = "ERROR: logging before google.Init: tz\n\u001B[32mQuota remaining: 82%\u001B[0m\nResets in 3h 14m\n"
+        assertEquals("Quota remaining: 82%\nResets in 3h 14m", EmbeddedAgyRuntime.parseUsageOutput(usageOut))
+
+        val resultLine = """{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"OK\n","usage":{"input_tokens":100,"output_tokens":20,"thinking_tokens":15,"total_tokens":135}}}"""
+        val ev = EmbeddedAgyRuntime.parseNdjsonLine(resultLine) as EmbeddedAgyRuntime.NdjsonEvent.Result
+        assertNotNull(ev.usage)
+        assertEquals(100L, ev.usage!!.lastInput)
+        assertEquals(20L, ev.usage!!.lastOutput)
+        assertEquals(15L, ev.usage!!.lastThinking)
+        assertEquals(135L, ev.usage!!.lastTotal)
+    }
 }

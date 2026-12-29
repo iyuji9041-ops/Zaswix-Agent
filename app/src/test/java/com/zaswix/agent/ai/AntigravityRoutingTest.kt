@@ -58,4 +58,23 @@ class AntigravityRoutingTest {
         assertTrue(router.plan("hello", TaskKind.CHAT).isEmpty())
         assertTrue(router.hasCloudModel())
     }
+
+    @Test fun deepSeekPresetAndAntigravityEffortPreserved() {
+        val deepseek = PROVIDERS.firstOrNull { it.id == "deepseek" }
+        assertNotNull(deepseek)
+        assertEquals("https://api.deepseek.com/v1", deepseek!!.defaultBaseUrl)
+        assertTrue(deepseek.needsKey)
+        assertTrue(Endpoints.allowed(deepseek.kind, deepseek.defaultBaseUrl))
+
+        val agyProfile = ModelProfile(
+            name = "Antigravity",
+            providerId = "antigravity",
+            baseUrl = "http://localhost:1235",
+            apiKey = "",
+            model = "auto",
+            effort = "high",
+        )
+        assertEquals("high", agyProfile.toConfig().effort)
+        assertEquals("deepseek-chat", ProviderModels.pick("deepseek", listOf("deepseek-reasoner", "deepseek-chat")))
+    }
 }

@@ -47,6 +47,8 @@ class ModelEditActivity : AppCompatActivity() {
         ui.agySetupButton.setOnClickListener { installAntigravity() }
         ui.agySignInButton.setOnClickListener { signInAntigravity() }
         ui.agyCancelButton.setOnClickListener { cancelAntigravityAction() }
+        ui.agyPickModelButton.setOnClickListener { pickAntigravityModel() }
+        ui.agyUsageButton.setOnClickListener { checkAntigravityUsage() }
         ui.agySignOutButton.setOnClickListener { signOutAntigravity() }
 
         PROVIDERS.forEach { ui.providerChips.addChoice(it.label.substringBefore(" ("), it.id) }
@@ -113,10 +115,16 @@ class ModelEditActivity : AppCompatActivity() {
         ui.baseUrlLayout.visibility = if (local) View.VISIBLE else View.GONE
         ui.apiKeyLayout.visibility = if (!agySelected && (p.needsKey || p.id == "custom")) View.VISIBLE else View.GONE
         ui.apiKeyLayout.hint = getString(if (p.needsKey) R.string.api_key else R.string.api_key_optional)
-        ui.effortSection.visibility = if (p.kind == ApiKind.ANTHROPIC) View.VISIBLE else View.GONE
+        ui.effortSection.visibility = if (p.kind == ApiKind.ANTHROPIC || agySelected) View.VISIBLE else View.GONE
         ui.antigravityPanel.visibility = if (agySelected) View.VISIBLE else View.GONE
         ui.providerHint.text = HINTS[p.id]?.let(::getString).orEmpty()
         if (agySelected) refreshAntigravityStatus()
+    }
+
+    private fun hideSignedInAgyExtras() {
+        ui.agyPickModelButton.visibility = View.GONE
+        ui.agyUsageButton.visibility = View.GONE
+        ui.agyUsageText.visibility = View.GONE
     }
 
     private fun refreshAntigravityStatus(forceRefresh: Boolean = false) {
@@ -128,6 +136,7 @@ class ModelEditActivity : AppCompatActivity() {
             ui.agySignInButton.visibility = View.GONE
             ui.agyCancelButton.visibility = View.GONE
             ui.agySignOutButton.visibility = View.GONE
+            hideSignedInAgyExtras()
             return
         }
         if (agy.isInstalling()) {
@@ -136,6 +145,7 @@ class ModelEditActivity : AppCompatActivity() {
             ui.agySignInButton.visibility = View.GONE
             ui.agyCancelButton.visibility = View.VISIBLE
             ui.agySignOutButton.visibility = View.GONE
+            hideSignedInAgyExtras()
             return
         }
         if (!agy.isInstalled()) {
@@ -148,6 +158,7 @@ class ModelEditActivity : AppCompatActivity() {
             ui.agySignInButton.visibility = View.GONE
             ui.agyCancelButton.visibility = View.GONE
             ui.agySignOutButton.visibility = View.GONE
+            hideSignedInAgyExtras()
             return
         }
 
@@ -174,6 +185,20 @@ class ModelEditActivity : AppCompatActivity() {
                     }
                     ui.agySignInButton.visibility = View.GONE
                     ui.agySignOutButton.visibility = View.VISIBLE
+                    ui.agyPickModelButton.visibility = View.VISIBLE
+                    ui.agyUsageButton.visibility = View.VISIBLE
+                    val stats = agy.tokenStats()
+                    if (stats.lifetimeTotal > 0L) {
+                        ui.agyUsageText.visibility = View.VISIBLE
+                        ui.agyUsageText.text = getString(
+                            R.string.agy_tokens_summary,
+                            stats.lastTotal,
+                            stats.lastInput,
+                            stats.lastOutput,
+                            stats.lastThinking,
+                            stats.lifetimeTotal,
+                        )
+                    }
                     if (existing == null) ui.primarySwitch.isChecked = true
                 } else {
                     ui.agyStatus.setTextColor(color(R.color.text_dim))
@@ -185,6 +210,72 @@ class ModelEditActivity : AppCompatActivity() {
                     ui.agySignInButton.visibility = View.VISIBLE
                     ui.agySignInButton.isEnabled = true
                     ui.agySignOutButton.visibility = View.GONE
+                    hideSignedInAgyExtras()
+                }
+            }
+        }.start()
+    }
+
+    private fun pickAntigravityModel() {
+        ui.agyPickModelButton.isEnabled = false
+        ui.agyPickModelButton.setText(R.string.agy_loading_models)
+        Thread {
+            val result = agy.fetchModels()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                ui.agyPickModelButton.isEnabled = true
+                ui.agyPickModelButton.setText(R.string.agy_pick_model)
+                result.onSuccess { models ->
+                    if (models.isEmpty()) {
+                        ui.agyUsageText.visibility = View.VISIBLE
+                        ui.agyUsageText.setText(R.string.agy_no_models)
+                        return@onSuccess
+                    }
+                    val values = listOf("auto") + models
+                    val labels = (listOf("auto (default)") + models).toTypedArray()
+                    val currentModel = ui.model.text.toString().trim().ifBlank { "auto" }
+                    val selected = values.indexOf(currentModel).takeIf { it >= 0 } ?: 0
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.agy_pick_model)
+                        .setSingleChoiceItems(labels, selected) { dialog, index ->
+                            ui.model.setText(values[index])
+                            dialog.dismiss()
+                        }
+                        .setNegativeButton(R.string.cancel, null)
+                        .show()
+                }.onFailure { err ->
+                    ui.agyUsageText.visibility = View.VISIBLE
+                    ui.agyUsageText.text = err.message ?: "Could not load models."
+                }
+            }
+        }.start()
+    }
+
+    private fun checkAntigravityUsage() {
+        ui.agyUsageButton.isEnabled = false
+        ui.agyUsageText.visibility = View.VISIBLE
+        ui.agyUsageText.setTextColor(color(R.color.text_dim))
+        ui.agyUsageText.setText(R.string.agy_loading_usage)
+        Thread {
+            val result = agy.fetchUsage()
+            val stats = agy.tokenStats()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                ui.agyUsageButton.isEnabled = true
+                val tokenLine = getString(
+                    R.string.agy_tokens_summary,
+                    stats.lastTotal,
+                    stats.lastInput,
+                    stats.lastOutput,
+                    stats.lastThinking,
+                    stats.lifetimeTotal,
+                )
+                result.onSuccess { usage ->
+                    ui.agyUsageText.setTextColor(color(R.color.text))
+                    ui.agyUsageText.text = if (usage.isNotBlank()) "$usage\n\n$tokenLine" else tokenLine
+                }.onFailure { err ->
+                    ui.agyUsageText.setTextColor(color(R.color.danger))
+                    ui.agyUsageText.text = "${err.message ?: "Usage check failed."}\n\n$tokenLine"
                 }
             }
         }.start()
@@ -389,6 +480,7 @@ class ModelEditActivity : AppCompatActivity() {
             "openrouter" to R.string.help_openrouter,
             "gemini" to R.string.help_gemini,
             "groq" to R.string.help_groq,
+            "deepseek" to R.string.help_deepseek,
             "custom" to R.string.help_custom,
         )
     }

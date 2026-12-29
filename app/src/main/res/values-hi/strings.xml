@@ -265,4 +265,12 @@
     <string name="agy_signing_in">Google sign-in खुल रहा है… ब्राउज़र में लॉगिन पूरा करें।</string>
     <string name="agy_signing_in_browser">ब्राउज़र खुल गया है। Google sign-in पूरा करके वापस आएँ।</string>
     <string name="agy_no_browser">Google sign-in खोलने के लिए कोई ब्राउज़र नहीं मिला।</string>
+    <string name="agy_pick_model">Antigravity मॉडल चुनें</string>
+    <string name="agy_check_usage">Usage लिमिट और टोकन देखें</string>
+    <string name="agy_loading_models">Antigravity मॉडल लोड हो रहे हैं…</string>
+    <string name="agy_loading_usage">Quota और रीसेट टाइम जाँचा जा रहा है…</string>
+    <string name="agy_no_models">मॉडल लिस्ट नहीं मिली। मॉडल auto रहने दें।</string>
+    <string name="agy_tokens_summary">पिछला जवाब: %1$d टोकन (in %2$d, out %3$d, think %4$d)\nकुल ट्रैक किए गए: %5$d टोकन</string>
+    <string name="help_deepseek">platform.deepseek.com → API keys से अपनी API key पेस्ट करें। मॉडल को auto रहने दें ताकि सही DeepSeek मॉडल अपने आप चुना जाए।</string>
+    <string name="show_agent_cursor">क्लिक/स्वाइप करते वक्त एनिमेटेड कर्सर दिखाएँ</string>
 </resources>

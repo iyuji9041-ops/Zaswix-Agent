@@ -265,4 +265,12 @@
     <string name="agy_signing_in">Opening Google sign-in… finish login in your browser.</string>
     <string name="agy_signing_in_browser">Browser opened. Complete Google sign-in and wait here.</string>
     <string name="agy_no_browser">No browser found to open Google sign-in.</string>
+    <string name="agy_pick_model">Choose Antigravity model</string>
+    <string name="agy_check_usage">Usage limit &amp; tokens</string>
+    <string name="agy_loading_models">Loading Antigravity models…</string>
+    <string name="agy_loading_usage">Checking quota &amp; reset time…</string>
+    <string name="agy_no_models">No model list returned. Leave model as auto.</string>
+    <string name="agy_tokens_summary">Last turn: %1$d tokens (in %2$d, out %3$d, think %4$d)\nTotal tracked: %5$d tokens</string>
+    <string name="help_deepseek">Paste your API key from platform.deepseek.com → API keys. Leave the model as auto to pick DeepSeek chat automatically.</string>
+    <string name="show_agent_cursor">Show animated cursor while acting</string>
 </resources>
