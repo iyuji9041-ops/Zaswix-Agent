@@ -72,8 +72,9 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
 
     private fun speakLocally(text: String, onDone: () -> Unit) {
         if (offlineOnly) { speak(text, onDone); return }
-        // Kokoro when chosen, or as the fallback for a cloud voice; otherwise Android's voice.
-        if (kokoroReady && settings.voiceEngine != "system") {
+        // Kokoro v0_19 is English-only; use Android's neural voice for Hindi/Hinglish text.
+        val useKokoro = kokoroReady && settings.voiceEngine != "system" && settings.speechLanguage != "hi" && !ReplyLanguage.hasDevanagari(text)
+        if (useKokoro) {
             measurable = true
             speakingWithKokoro = true
             // If Kokoro fails on this sentence (it could not load, or ran out of memory), Android's voice says it instead.
@@ -88,8 +89,7 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
         speakingWithKokoro = false
         speakingWithSystem = true
         measurable = false
-        // Replies are in English, so read them with an English voice whatever the phone's language is.
-        system.locale = java.util.Locale.forLanguageTag(ReplyLanguage.englishTag())
+        system.locale = java.util.Locale.forLanguageTag(ReplyLanguage.speakerTag(text, settings.speechLanguage))
         system.speak(text, onDone)
     }
 

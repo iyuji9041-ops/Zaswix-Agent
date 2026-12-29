@@ -23,11 +23,20 @@ class ReplyLanguageTest {
     }
 
     @Test
-    fun chatPromptAsksForEnglishInBothModes() {
+    fun chatPromptAllowsHindiAndHinglish() {
         val en = JarvisService.chatPrompt("en")
         val hi = JarvisService.chatPrompt("hi")
         assertTrue(en.contains("Always answer in English"))
-        assertTrue(hi.contains("always answer in English"))
-        assertFalse(en.contains("Hindi or Hinglish."))
+        assertTrue(hi.contains("Hindi, Hinglish, or English"))
+        assertFalse(hi.contains("English only"))
+    }
+
+    @Test
+    fun detectsDevanagariAndSelectsBestSpeakerLocale() {
+        assertTrue(ReplyLanguage.hasDevanagari("आज मौसम अच्छा है"))
+        assertFalse(ReplyLanguage.hasDevanagari("Aaj mausam achha hai"))
+        assertEquals("hi-IN", ReplyLanguage.speakerTag("आज मौसम अच्छा है", "en", Locale.US))
+        assertEquals("hi-IN", ReplyLanguage.speakerTag("Aaj mausam achha hai", "hi", Locale.US))
+        assertEquals("en-US", ReplyLanguage.speakerTag("Weather is sunny", "en", Locale.US))
     }
 }
