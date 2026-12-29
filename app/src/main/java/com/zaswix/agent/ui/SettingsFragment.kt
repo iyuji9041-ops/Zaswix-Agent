@@ -21,6 +21,7 @@ import com.zaswix.agent.Settings
 import com.zaswix.agent.databinding.FragmentSettingsBinding
 import com.zaswix.agent.voice.Kokoro
 import com.zaswix.agent.voice.Speaker
+import com.zaswix.agent.voice.SystemVoice
 
 class SettingsFragment : Fragment() {
 
@@ -54,6 +55,14 @@ class SettingsFragment : Fragment() {
                 settings.kokoroSpeaker = it
                 Kokoro.prerender(requireContext(), it, settings.voiceSpeed)
             }
+        }
+        updateSystemVoiceLabel()
+        ui.systemVoiceButton.setOnClickListener { pickSystemVoice() }
+        ui.pitch.value = settings.voicePitch.coerceIn(0.7f, 1.3f).let { (Math.round(it * 20) / 20f) }
+        ui.pitchLabel.text = getString(R.string.voice_pitch, ui.pitch.value)
+        ui.pitch.addOnChangeListener { _, v, _ ->
+            settings.voicePitch = v
+            ui.pitchLabel.text = getString(R.string.voice_pitch, v)
         }
         ui.speed.value = settings.voiceSpeed.coerceIn(0.7f, 1.5f).let { (Math.round(it * 20) / 20f) }
         ui.speedLabel.text = speedText(ui.speed.value)
@@ -164,6 +173,7 @@ class SettingsFragment : Fragment() {
     private fun showVoiceSection() {
         val engine = settings.voiceEngine
         ui.kokoroSection.visibility = if (engine == "kokoro") View.VISIBLE else View.GONE
+        ui.systemSection.visibility = if (engine == "system") View.VISIBLE else View.GONE
         val preset = CLOUD_VOICES.firstOrNull { it.id == engine }
         ui.cloudSection.visibility = if (preset != null) View.VISIBLE else View.GONE
         ui.voiceError.visibility = View.GONE
@@ -178,6 +188,42 @@ class SettingsFragment : Fragment() {
         ui.cloudUrl.setText(config.baseUrl)
         ui.cloudKey.setText(config.apiKey)
         ui.cloudUrlLayout.visibility = if (preset.editableUrl) View.VISIBLE else View.GONE
+    }
+
+    private fun updateSystemVoiceLabel() {
+        val saved = settings.systemVoiceName
+        ui.systemVoiceButton.text = if (saved.isBlank()) {
+            getString(R.string.system_voice_default)
+        } else {
+            getString(R.string.system_voice_value, saved)
+        }
+    }
+
+    private fun pickSystemVoice() {
+        ui.systemVoiceButton.isEnabled = false
+        ui.systemVoiceButton.setText(R.string.system_voice_loading)
+        SystemVoice.listVoices(requireContext()) { voices ->
+            val currentUi = _ui ?: return@listVoices
+            if (!isAdded) return@listVoices
+            currentUi.systemVoiceButton.isEnabled = true
+            updateSystemVoiceLabel()
+            if (voices.isEmpty()) {
+                Toast.makeText(requireContext(), R.string.system_voice_none, Toast.LENGTH_SHORT).show()
+                return@listVoices
+            }
+            val names = listOf("") + voices.map { it.name }
+            val labels = (listOf(getString(R.string.system_voice_system_default)) + voices.map { it.label }).toTypedArray()
+            val selected = names.indexOf(settings.systemVoiceName).takeIf { it >= 0 } ?: 0
+            AlertDialog.Builder(requireContext())
+                .setTitle(R.string.system_voice_picker_title)
+                .setSingleChoiceItems(labels, selected) { dialog, index ->
+                    settings.systemVoiceName = names[index]
+                    updateSystemVoiceLabel()
+                    dialog.dismiss()
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+        }
     }
 
     private fun saveCloudFields() {
@@ -206,7 +252,8 @@ class SettingsFragment : Fragment() {
             Toast.makeText(requireContext(), getString(R.string.kokoro_not_downloaded), Toast.LENGTH_SHORT).show()
         }
         val voice = when {
-            cloud != null -> "${cloud.name}"
+            cloud != null -> cloud.name
+            settings.voiceEngine == "system" -> settings.systemVoiceName.ifBlank { "default system" }
             else -> KOKORO_VOICES.firstOrNull { it.sid == settings.kokoroSpeaker }?.name ?: "Jarvis"
         }
         ui.previewButton.isEnabled = false

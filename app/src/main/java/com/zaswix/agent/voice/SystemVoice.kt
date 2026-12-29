@@ -20,9 +20,16 @@ class SystemVoice(context: Context) : VoiceEngine {
         private set
     private val queued = mutableListOf<Pair<String, () -> Unit>>()
 
-    /** The language to speak in. Left unset, Android uses its default voice, which on a phone set to Hindi is a Hindi voice. */
+    /** Exact Android TTS voice name to lock, or "" to use the engine's single default voice (AntiGem-style). */
+    @Volatile var voiceName: String = ""
+    @Volatile var pitch: Float = 1.0f
+    @Volatile var speechRate: Float = 1.0f
+    /** Optional fallback locale used only if voiceName is empty and the engine has no defaultVoice. */
     @Volatile var locale: Locale? = null
+    private var appliedVoiceName: String? = null
     private var appliedLocale: Locale? = null
+    private var appliedPitch: Float = -1f
+    private var appliedRate: Float = -1f
 
     private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
         main.post {
@@ -48,6 +55,25 @@ class SystemVoice(context: Context) : VoiceEngine {
         main.post { playbackFailed = failed; cb() }
     }
 
+    private fun applyVoiceLocked() {
+        val targetPitch = pitch.coerceIn(0.6f, 1.5f)
+        if (targetPitch != appliedPitch) {
+            appliedPitch = targetPitch
+            tts.setPitch(targetPitch)
+        }
+        val targetRate = speechRate.coerceIn(0.6f, 2.0f)
+        if (targetRate != appliedRate) {
+            appliedRate = targetRate
+            tts.setSpeechRate(targetRate)
+        }
+        val wantedName = voiceName.trim()
+        val wantedLocale = locale
+        if (wantedName == appliedVoiceName && wantedLocale == appliedLocale) return
+        appliedVoiceName = wantedName
+        appliedLocale = wantedLocale
+        applySelection(tts, wantedName, wantedLocale)
+    }
+
     override fun speak(text: String, onDone: () -> Unit) {
         val ticket = generation
         main.post {
@@ -55,10 +81,7 @@ class SystemVoice(context: Context) : VoiceEngine {
             playbackFailed = false
             if (!initDone) { queued += text to onDone; return@post }
             if (!ready) { playbackFailed = true; onDone(); return@post }
-            locale?.takeIf { it != appliedLocale }?.let { wanted ->
-                appliedLocale = wanted
-                if (tts.isLanguageAvailable(wanted) >= TextToSpeech.LANG_AVAILABLE) tts.language = wanted
-            }
+            runCatching { applyVoiceLocked() }
             val id = UUID.randomUUID().toString()
             pending[id] = onDone
             if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.ERROR) finish(id, failed = true)
@@ -76,5 +99,66 @@ class SystemVoice(context: Context) : VoiceEngine {
     override fun shutdown() {
         stop()
         tts.shutdown()
+    }
+
+    data class VoiceOption(
+        val name: String,
+        val label: String,
+        val languageTag: String,
+    )
+
+    companion object {
+        /**
+         * Matches AntiGem's voice locking behavior:
+         * - Named voice -> lock that exact voice.
+         * - Otherwise -> lock the engine's single defaultVoice (never switching hi-IN/en-US mid-chat).
+         * - Only if defaultVoice is unavailable -> use [fallbackLocale].
+         */
+        internal fun applySelection(engine: TextToSpeech, voiceName: String, fallbackLocale: Locale?) {
+            val wanted = voiceName.trim()
+            if (wanted.isNotEmpty()) {
+                val match = engine.voices?.firstOrNull { it.name == wanted }
+                if (match != null && engine.setVoice(match) == TextToSpeech.SUCCESS) return
+            }
+            val def = engine.defaultVoice
+            if (def != null && engine.setVoice(def) == TextToSpeech.SUCCESS) return
+            if (fallbackLocale != null && engine.isLanguageAvailable(fallbackLocale) >= TextToSpeech.LANG_AVAILABLE) {
+                engine.language = fallbackLocale
+            }
+        }
+
+        internal fun priorityFor(languageTag: String): Int = when {
+            languageTag.startsWith("en-IN", ignoreCase = true) -> 0
+            languageTag.startsWith("hi-IN", ignoreCase = true) -> 1
+            languageTag.startsWith("en-GB", ignoreCase = true) -> 2
+            languageTag.startsWith("en-US", ignoreCase = true) -> 3
+            languageTag.startsWith("en", ignoreCase = true) -> 4
+            languageTag.startsWith("hi", ignoreCase = true) -> 5
+            else -> 6
+        }
+
+        /** Queries installed Android TTS voices once and shuts down the temporary engine immediately. */
+        fun listVoices(context: Context, onLoaded: (List<VoiceOption>) -> Unit) {
+            val main = Handler(Looper.getMainLooper())
+            var engine: TextToSpeech? = null
+            engine = TextToSpeech(context.applicationContext) { status ->
+                val options = if (status == TextToSpeech.SUCCESS) {
+                    runCatching {
+                        engine?.voices.orEmpty()
+                            .filter { !it.isNetworkConnectionRequired || it.locale.language in setOf("en", "hi") }
+                            .map { v ->
+                                val tag = v.locale.toLanguageTag()
+                                val offline = if (v.isNetworkConnectionRequired) " · online" else ""
+                                VoiceOption(v.name, "${v.locale.displayName} · ${v.name}$offline", tag)
+                            }
+                            .sortedWith(compareBy({ priorityFor(it.languageTag) }, { it.label }))
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                runCatching { engine?.shutdown() }
+                main.post { onLoaded(options) }
+            }
+        }
     }
 }

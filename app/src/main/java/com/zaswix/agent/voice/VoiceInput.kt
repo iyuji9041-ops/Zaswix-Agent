@@ -92,6 +92,7 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
     @Volatile private var onBargeIn: ((stop: Boolean) -> Unit)? = null
     private var echoStream: OnlineStream? = null // audio thread only
     private var stopStream: OnlineStream? = null // audio thread only
+    @Volatile private var loadedPhrase = ""
     private var echoFor: Set<String>? = null
     private val sinceSpeaking = ArrayDeque<FloatArray>() // last few seconds while Jarvis speaks
     /** For diagnostics: what was heard while Jarvis was speaking, phrase by phrase. */
@@ -164,24 +165,9 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
             if (spotter == null && WakeModel.isInstalled(context)) {
                 try {
                     val dir = WakeModel.dir(context)
-                    File(dir, "jarvis_keywords.txt").writeText(WakeModel.KEYWORDS)
-                    spotter = KeywordSpotter(
-                        config = KeywordSpotterConfig(
-                            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                            modelConfig = OnlineModelConfig(
-                                transducer = OnlineTransducerModelConfig(
-                                    encoder = File(dir, WakeModel.ENCODER).absolutePath,
-                                    decoder = File(dir, WakeModel.DECODER).absolutePath,
-                                    joiner = File(dir, WakeModel.JOINER).absolutePath,
-                                ),
-                                tokens = File(dir, "tokens.txt").absolutePath,
-                                numThreads = 1,
-                            ),
-                            keywordsFile = File(dir, "jarvis_keywords.txt").absolutePath,
-                            keywordsScore = 2.0f,
-                            keywordsThreshold = 0.1f,
-                        ),
-                    )
+                    val initialPhrase = customWakePhrase
+                    spotter = buildSpotter(dir, initialPhrase)
+                    loadedPhrase = initialPhrase
                 } catch (e: Throwable) { // native errors included: report, never crash
                     Log.e(TAG, "wake word model failed to load", e)
                     errors += "The wake word couldn't start. Try downloading it again in Settings."
@@ -224,6 +210,38 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
             }
             main.post { if (!released) ready(errors.firstOrNull()) }
         }.start()
+    }
+
+    private fun buildSpotter(dir: File, customPhrase: String): KeywordSpotter {
+        val customLines = if (customPhrase.isNotBlank() && WakePhrase.isValid(customPhrase)) {
+            runCatching { WakePhrase.keywordLines(context, customPhrase) }
+                .onFailure { Log.w(TAG, "could not tokenize custom wake phrase: $customPhrase", it) }
+                .getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val contents = buildString {
+            append(WakeModel.KEYWORDS.trimEnd()).append('\n')
+            customLines.forEach { append(it).append('\n') }
+        }
+        File(dir, "jarvis_keywords.txt").writeText(contents)
+        return KeywordSpotter(
+            config = KeywordSpotterConfig(
+                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                modelConfig = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(
+                        encoder = File(dir, WakeModel.ENCODER).absolutePath,
+                        decoder = File(dir, WakeModel.DECODER).absolutePath,
+                        joiner = File(dir, WakeModel.JOINER).absolutePath,
+                    ),
+                    tokens = File(dir, "tokens.txt").absolutePath,
+                    numThreads = 1,
+                ),
+                keywordsFile = File(dir, "jarvis_keywords.txt").absolutePath,
+                keywordsScore = 2.0f,
+                keywordsThreshold = 0.1f,
+            ),
+        )
     }
 
     /** Opens the microphone and starts listening (for the wake word, and for commands when asked). */
@@ -343,7 +361,6 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
         }
         var record: AudioRecord? = null
         var wakeStream: OnlineStream? = null
-        var streamPhrase = ""
         var echoCanceller: AcousticEchoCanceler? = null
         try {
             val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -419,17 +436,23 @@ class VoiceInput(private val context: Context, private val onWake: () -> Unit) {
                 recent.addLast(samples)
                 while (recent.size > 15) recent.removeFirst()
                 if (checkBargeIn(samples)) continue
-                val kws = spotter
+                var kws = spotter
                 if (kws != null && wakeEnabled && !(speakingWords != null && speakingSaysName)) {
                     val phrase = customWakePhrase
-                    if (phrase != streamPhrase) {
-                        wakeStream?.release()
-                        wakeStream = null
-                        streamPhrase = phrase
+                    if (phrase != loadedPhrase) {
+                        wakeStream?.release(); wakeStream = null
+                        stopStream?.release(); stopStream = null
+                        val rebuilt = runCatching { buildSpotter(WakeModel.dir(context), phrase) }
+                            .onFailure { Log.w(TAG, "could not reload wake spotter for custom phrase", it) }
+                            .getOrNull()
+                        if (rebuilt != null) {
+                            kws.release()
+                            spotter = rebuilt
+                            kws = rebuilt
+                        }
+                        loadedPhrase = phrase
                     }
-                    val stream = wakeStream ?: kws.createStream(
-                        if (phrase.isEmpty()) "" else WakePhrase.keyword(context, phrase)
-                    ).also { wakeStream = it }
+                    val stream = wakeStream ?: kws.createStream("").also { wakeStream = it }
                     stream.acceptWaveform(samples, SAMPLE_RATE)
                     while (kws.isReady(stream)) {
                         kws.decode(stream)

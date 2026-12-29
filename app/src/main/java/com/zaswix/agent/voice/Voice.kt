@@ -89,7 +89,11 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
         speakingWithKokoro = false
         speakingWithSystem = true
         measurable = false
-        system.locale = java.util.Locale.forLanguageTag(ReplyLanguage.speakerTag(text, settings.speechLanguage))
+        // AntiGem-style: stay on one locked voice (or phone's defaultVoice) so it never jumps to a robotic hi-IN voice mid-chat.
+        system.voiceName = settings.systemVoiceName
+        system.pitch = settings.voicePitch
+        system.speechRate = settings.voiceSpeed
+        system.locale = null
         system.speak(text, onDone)
     }
 
@@ -98,7 +102,9 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
      * meanwhile. Only Kokoro uses this; the other voices start quickly enough without it.
      */
     fun prepare(text: String) {
-        if (cloudConfig() == null && kokoroReady && settings.voiceEngine != "system") {
+        if (cloudConfig() == null && kokoroReady && settings.voiceEngine != "system" &&
+            settings.speechLanguage != "hi" && !ReplyLanguage.hasDevanagari(text)
+        ) {
             Kokoro.prepare(app, text, settings.kokoroSpeaker, settings.voiceSpeed)
         }
     }
