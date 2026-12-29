@@ -217,6 +217,15 @@ class Settings(context: Context) {
         get() = prefs.getFloat("voice_speed", 1.0f)
         set(v) = prefs.edit().putFloat("voice_speed", v).apply()
 
+    /** Optional exact Android TTS voice name (e.g. a neural male voice). Empty uses the phone's default voice without switching per message. */
+    var systemVoiceName: String
+        get() = prefs.getString("system_voice_name", "") ?: ""
+        set(v) = prefs.edit().putString("system_voice_name", v.trim()).apply()
+
+    var voicePitch: Float
+        get() = prefs.getFloat("voice_pitch", 1.0f)
+        set(v) = prefs.edit().putFloat("voice_pitch", v.coerceIn(0.6f, 1.5f)).apply()
+
     // ---- Cloud voices ----
 
     fun cloudVoice(id: String): CloudVoiceConfig {
