@@ -199,13 +199,21 @@
                             android:textSize="13sp"
                             tools:ignore="HardcodedText" />
 
+                        <com.google.android.material.progressindicator.LinearProgressIndicator
+                            android:id="@+id/agyProgress"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:max="100"
+                            android:visibility="gone" />
+
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/agySetupButton"
                             style="@style/Widget.Material3.Button.TonalButton"
                             android:layout_width="match_parent"
                             android:layout_height="48dp"
                             android:layout_marginTop="10dp"
-                            android:text="@string/agy_setup_start"
+                            android:text="@string/agy_install"
                             app:cornerRadius="12dp"
                             tools:ignore="HardcodedText" />
 
@@ -216,6 +224,17 @@
                             android:layout_height="48dp"
                             android:layout_marginTop="8dp"
                             android:text="@string/agy_sign_in"
+                            tools:ignore="HardcodedText" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/agyCancelButton"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:layout_marginTop="8dp"
+                            android:text="@string/cancel"
+                            android:visibility="gone"
+                            app:cornerRadius="12dp"
                             tools:ignore="HardcodedText" />
 
                         <com.google.android.material.button.MaterialButton

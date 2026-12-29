@@ -1,12 +1,11 @@
 package com.zaswix.agent.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
-import androidx.core.widget.doAfterTextChanged
-import com.zaswix.agent.ai.AiMode
-import com.zaswix.agent.ai.Endpoints
-import com.zaswix.agent.ai.LocalServerManager
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.zaswix.agent.ApiKind
 import com.zaswix.agent.ModelProfile
@@ -14,8 +13,10 @@ import com.zaswix.agent.PROVIDERS
 import com.zaswix.agent.ProviderPreset
 import com.zaswix.agent.R
 import com.zaswix.agent.Settings
-import com.zaswix.agent.agent.AntigravityClient
+import com.zaswix.agent.agent.EmbeddedAgyRuntime
 import com.zaswix.agent.agent.Llm
+import com.zaswix.agent.ai.AiMode
+import com.zaswix.agent.ai.Endpoints
 import com.zaswix.agent.databinding.ActivityModelEditBinding
 
 /** Add a new model, or edit/delete an existing one. */
@@ -23,9 +24,11 @@ class ModelEditActivity : AppCompatActivity() {
 
     private lateinit var ui: ActivityModelEditBinding
     private lateinit var settings: Settings
+    private val agy by lazy { EmbeddedAgyRuntime.get(this) }
     private var existing: ModelProfile? = null
     private var preset: ProviderPreset = PROVIDERS.first()
     private val efforts = listOf("low", "medium", "high", "xhigh", "max")
+    @Volatile private var signingIn = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,8 +44,9 @@ class ModelEditActivity : AppCompatActivity() {
         ui.delete.setOnClickListener { confirmDelete() }
         ui.testButton.setOnClickListener { test() }
         ui.saveButton.setOnClickListener { save() }
-        ui.agySetupButton.setOnClickListener { setupAntigravity() }
+        ui.agySetupButton.setOnClickListener { installAntigravity() }
         ui.agySignInButton.setOnClickListener { signInAntigravity() }
+        ui.agyCancelButton.setOnClickListener { cancelAntigravityAction() }
         ui.agySignOutButton.setOnClickListener { signOutAntigravity() }
 
         PROVIDERS.forEach { ui.providerChips.addChoice(it.label.substringBefore(" ("), it.id) }
@@ -84,7 +88,14 @@ class ModelEditActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (preset.kind == ApiKind.ANTIGRAVITY) refreshAntigravityStatus()
+        if (preset.kind == ApiKind.ANTIGRAVITY && !agy.isInstalling() && !signingIn) {
+            refreshAntigravityStatus()
+        }
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) agy.cancelLogin()
+        super.onDestroy()
     }
 
     /** Fill in the new provider's defaults, but keep anything the user typed themselves. */
@@ -97,92 +108,194 @@ class ModelEditActivity : AppCompatActivity() {
 
     private fun showFieldsFor(p: ProviderPreset) {
         val local = p.id in setOf("lmstudio", "ollama", "custom")
-        val agy = p.kind == ApiKind.ANTIGRAVITY
+        val agySelected = p.kind == ApiKind.ANTIGRAVITY
         // Cloud providers have a fixed address, so only local/custom servers show it.
         ui.baseUrlLayout.visibility = if (local) View.VISIBLE else View.GONE
-        ui.apiKeyLayout.visibility = if (!agy && (p.needsKey || p.id == "custom")) View.VISIBLE else View.GONE
+        ui.apiKeyLayout.visibility = if (!agySelected && (p.needsKey || p.id == "custom")) View.VISIBLE else View.GONE
         ui.apiKeyLayout.hint = getString(if (p.needsKey) R.string.api_key else R.string.api_key_optional)
         ui.effortSection.visibility = if (p.kind == ApiKind.ANTHROPIC) View.VISIBLE else View.GONE
-        ui.antigravityPanel.visibility = if (agy) View.VISIBLE else View.GONE
+        ui.antigravityPanel.visibility = if (agySelected) View.VISIBLE else View.GONE
         ui.providerHint.text = HINTS[p.id]?.let(::getString).orEmpty()
-        if (agy) refreshAntigravityStatus()
+        if (agySelected) refreshAntigravityStatus()
     }
 
-    private fun agyBaseUrl(): String =
-        ui.baseUrl.text.toString().trim().ifBlank { preset.defaultBaseUrl }
+    private fun refreshAntigravityStatus(forceRefresh: Boolean = false) {
+        if (!agy.isSupported()) {
+            ui.agyStatus.setTextColor(color(R.color.danger))
+            ui.agyStatus.setText(R.string.agy_status_unsupported)
+            ui.agyProgress.visibility = View.GONE
+            ui.agySetupButton.visibility = View.GONE
+            ui.agySignInButton.visibility = View.GONE
+            ui.agyCancelButton.visibility = View.GONE
+            ui.agySignOutButton.visibility = View.GONE
+            return
+        }
+        if (agy.isInstalling()) {
+            ui.agyProgress.visibility = View.VISIBLE
+            ui.agySetupButton.visibility = View.GONE
+            ui.agySignInButton.visibility = View.GONE
+            ui.agyCancelButton.visibility = View.VISIBLE
+            ui.agySignOutButton.visibility = View.GONE
+            return
+        }
+        if (!agy.isInstalled()) {
+            ui.agyStatus.setTextColor(color(R.color.text_dim))
+            ui.agyStatus.setText(R.string.agy_status_not_installed)
+            ui.agyProgress.visibility = View.GONE
+            ui.agySetupButton.visibility = View.VISIBLE
+            ui.agySetupButton.isEnabled = true
+            ui.agySetupButton.setText(R.string.agy_install)
+            ui.agySignInButton.visibility = View.GONE
+            ui.agyCancelButton.visibility = View.GONE
+            ui.agySignOutButton.visibility = View.GONE
+            return
+        }
 
-    private fun refreshAntigravityStatus() {
-        val url = agyBaseUrl()
-        if (!Endpoints.allowed(ApiKind.ANTIGRAVITY, url)) return
+        val version = agy.installedVersion()
         ui.agyStatus.setTextColor(color(R.color.text_dim))
         ui.agyStatus.setText(R.string.agy_status_checking)
+        ui.agyProgress.visibility = View.GONE
+        ui.agyCancelButton.visibility = View.GONE
         Thread {
-            val client = AntigravityClient(url)
-            val up = client.isHubUp()
-            val auth = if (up) runCatching { client.authStatus() }.getOrNull() else null
+            val auth = agy.authStatus(forceRefresh = forceRefresh)
             runOnUiThread {
-                if (isFinishing || isDestroyed || preset.kind != ApiKind.ANTIGRAVITY) return@runOnUiThread
-                when {
-                    !up -> {
-                        ui.agyStatus.setTextColor(color(R.color.danger))
-                        ui.agyStatus.setText(R.string.agy_status_hub_stopped)
-                        ui.agySetupButton.visibility = View.VISIBLE
-                        ui.agySignInButton.visibility = View.VISIBLE
-                        ui.agySignInButton.isEnabled = true
-                        ui.agySignOutButton.visibility = View.GONE
+                if (isFinishing || isDestroyed || preset.kind != ApiKind.ANTIGRAVITY || agy.isInstalling() || signingIn) {
+                    return@runOnUiThread
+                }
+                ui.agySetupButton.visibility = View.VISIBLE
+                ui.agySetupButton.isEnabled = true
+                ui.agySetupButton.setText(R.string.agy_update)
+                if (auth.hasValidAuth) {
+                    ui.agyStatus.setTextColor(color(R.color.ok))
+                    ui.agyStatus.text = if (version != null) {
+                        getString(R.string.agy_status_signed_in_version, version)
+                    } else {
+                        getString(R.string.agy_status_signed_in_generic)
                     }
-                    auth?.hasValidAuth == true -> {
-                        ui.agyStatus.setTextColor(color(R.color.ok))
-                        ui.agyStatus.setText(R.string.agy_status_signed_in_generic)
-                        ui.agySetupButton.visibility = View.GONE
-                        ui.agySignInButton.visibility = View.GONE
-                        ui.agySignOutButton.visibility = View.VISIBLE
-                        if (existing == null) ui.primarySwitch.isChecked = true
+                    ui.agySignInButton.visibility = View.GONE
+                    ui.agySignOutButton.visibility = View.VISIBLE
+                    if (existing == null) ui.primarySwitch.isChecked = true
+                } else {
+                    ui.agyStatus.setTextColor(color(R.color.text_dim))
+                    ui.agyStatus.text = if (version != null) {
+                        getString(R.string.agy_status_signed_out, version)
+                    } else {
+                        getString(R.string.agy_status_signed_out_plain)
                     }
-                    else -> {
-                        ui.agyStatus.setTextColor(color(R.color.text_dim))
-                        ui.agyStatus.text = auth?.uiMessage?.takeIf { it.isNotBlank() } ?: getString(R.string.agy_status_signed_out)
-                        ui.agySetupButton.visibility = View.GONE
-                        ui.agySignInButton.visibility = View.VISIBLE
-                        ui.agySignInButton.isEnabled = true
-                        ui.agySignOutButton.visibility = View.GONE
-                    }
+                    ui.agySignInButton.visibility = View.VISIBLE
+                    ui.agySignInButton.isEnabled = true
+                    ui.agySignOutButton.visibility = View.GONE
                 }
             }
         }.start()
     }
 
-    private fun setupAntigravity() {
-        val manager = LocalServerManager(this, settings)
-        val result = manager.requestInstallAntigravity()
-        ui.agyStatus.setTextColor(
-            color(if (result == LocalServerManager.StartResult.SENT) R.color.ok else R.color.danger),
-        )
-        ui.agyStatus.setText(
-            if (result == LocalServerManager.StartResult.SENT) R.string.agy_termux_started
-            else R.string.agy_termux_missing,
-        )
+    private fun installAntigravity() {
+        ui.agyStatus.setTextColor(color(R.color.text_dim))
+        ui.agyProgress.visibility = View.VISIBLE
+        ui.agyProgress.isIndeterminate = false
+        ui.agyProgress.setProgressCompat(2, false)
+        ui.agySetupButton.visibility = View.GONE
+        ui.agySignInButton.visibility = View.GONE
+        ui.agySignOutButton.visibility = View.GONE
+        ui.agyCancelButton.visibility = View.VISIBLE
+        Thread {
+            val result = agy.install { pct, message ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || preset.kind != ApiKind.ANTIGRAVITY) return@runOnUiThread
+                    ui.agyProgress.setProgressCompat(pct, true)
+                    ui.agyStatus.text = message
+                }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || preset.kind != ApiKind.ANTIGRAVITY) return@runOnUiThread
+                ui.agyProgress.visibility = View.GONE
+                ui.agyCancelButton.visibility = View.GONE
+                result.onSuccess {
+                    refreshAntigravityStatus(forceRefresh = true)
+                }.onFailure { err ->
+                    ui.agyStatus.setTextColor(color(R.color.danger))
+                    ui.agyStatus.text = err.message ?: "Install failed."
+                    ui.agySetupButton.visibility = View.VISIBLE
+                    ui.agySetupButton.isEnabled = true
+                    ui.agySetupButton.setText(if (agy.isInstalled()) R.string.agy_update else R.string.agy_install)
+                    if (agy.isInstalled()) ui.agySignInButton.visibility = View.VISIBLE
+                }
+            }
+        }.start()
     }
 
     private fun signInAntigravity() {
-        val manager = LocalServerManager(this, settings)
-        val result = manager.requestLoginAntigravity()
-        ui.agyStatus.setTextColor(
-            color(if (result == LocalServerManager.StartResult.SENT) R.color.text_dim else R.color.danger),
-        )
-        ui.agyStatus.setText(
-            if (result == LocalServerManager.StartResult.SENT) R.string.agy_signing_in
-            else R.string.agy_termux_missing,
+        signingIn = true
+        ui.agyStatus.setTextColor(color(R.color.text_dim))
+        ui.agyStatus.setText(R.string.agy_signing_in)
+        ui.agyProgress.visibility = View.VISIBLE
+        ui.agyProgress.isIndeterminate = true
+        ui.agySetupButton.visibility = View.GONE
+        ui.agySignInButton.visibility = View.GONE
+        ui.agySignOutButton.visibility = View.GONE
+        ui.agyCancelButton.visibility = View.VISIBLE
+        agy.startLogin(
+            onUrl = { url ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    val opened = runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        true
+                    }.getOrDefault(false)
+                    if (opened) {
+                        ui.agyStatus.setText(R.string.agy_signing_in_browser)
+                    } else {
+                        signingIn = false
+                        agy.cancelLogin()
+                        ui.agyProgress.visibility = View.GONE
+                        ui.agyCancelButton.visibility = View.GONE
+                        ui.agyStatus.setTextColor(color(R.color.danger))
+                        ui.agyStatus.setText(R.string.agy_no_browser)
+                        ui.agySignInButton.visibility = View.VISIBLE
+                    }
+                }
+            },
+            onComplete = { result ->
+                runOnUiThread {
+                    signingIn = false
+                    if (isFinishing || isDestroyed || preset.kind != ApiKind.ANTIGRAVITY) return@runOnUiThread
+                    ui.agyProgress.visibility = View.GONE
+                    ui.agyProgress.isIndeterminate = false
+                    ui.agyCancelButton.visibility = View.GONE
+                    result.onSuccess {
+                        refreshAntigravityStatus(forceRefresh = true)
+                    }.onFailure { err ->
+                        ui.agyStatus.setTextColor(color(R.color.danger))
+                        ui.agyStatus.text = err.message ?: "Sign-in failed."
+                        ui.agySetupButton.visibility = View.VISIBLE
+                        ui.agySignInButton.visibility = View.VISIBLE
+                        ui.agySignInButton.isEnabled = true
+                    }
+                }
+            },
         )
     }
 
+    private fun cancelAntigravityAction() {
+        agy.cancelInstall()
+        agy.cancelLogin()
+        signingIn = false
+        ui.agyProgress.visibility = View.GONE
+        ui.agyProgress.isIndeterminate = false
+        ui.agyCancelButton.visibility = View.GONE
+        refreshAntigravityStatus(forceRefresh = true)
+    }
+
     private fun signOutAntigravity() {
-        val url = agyBaseUrl()
-        if (!Endpoints.allowed(ApiKind.ANTIGRAVITY, url)) return
+        ui.agySignOutButton.isEnabled = false
         Thread {
-            runCatching { AntigravityClient(url).logout() }
+            agy.logout()
             runOnUiThread {
-                if (!isFinishing && !isDestroyed) refreshAntigravityStatus()
+                if (!isFinishing && !isDestroyed) {
+                    ui.agySignOutButton.isEnabled = true
+                    refreshAntigravityStatus(forceRefresh = true)
+                }
             }
         }.start()
     }

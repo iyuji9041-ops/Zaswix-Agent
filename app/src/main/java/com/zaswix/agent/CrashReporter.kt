@@ -66,5 +66,6 @@ class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashReporter.install(this)
+        com.zaswix.agent.agent.EmbeddedAgyRuntime.init(this)
     }
 }

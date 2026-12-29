@@ -534,7 +534,12 @@ class JarvisService : Service() {
                 main.post { if (!isStale(id) && !destroyed) update(text) }
             }
             if (!usable) {
-                errors += if (Endpoints.isLoopback(profile.baseUrl)) aiRouter.localFailureHint() else "${profile.name} isn't reachable"
+                errors += when {
+                    profile.preset.kind == com.zaswix.agent.ApiKind.ANTIGRAVITY ->
+                        "Antigravity isn't installed yet. Open Models to install and sign in."
+                    Endpoints.isLoopback(profile.baseUrl) -> aiRouter.localFailureHint()
+                    else -> "${profile.name} isn't reachable"
+                }
                 allLimited = false
                 continue
             }
