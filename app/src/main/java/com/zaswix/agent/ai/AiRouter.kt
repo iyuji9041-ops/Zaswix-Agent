@@ -52,7 +52,16 @@ class AiRouter(
             return false
         }
         if (config.preset.kind == com.zaswix.agent.ApiKind.ANTIGRAVITY) {
-            return server.prepareHub(config.baseUrl, hasAlternative, status)
+            val agy = com.zaswix.agent.agent.EmbeddedAgyRuntime.get(context)
+            if (!agy.isSupported()) {
+                status("Antigravity needs a 64-bit ARM phone.")
+                return false
+            }
+            if (!agy.isInstalled()) {
+                status("Install Antigravity in Models first.")
+                return false
+            }
+            return true
         }
         if (!Endpoints.isLoopback(profile.baseUrl)) return true
         return server.prepare(profile.baseUrl, hasAlternative, status)
@@ -97,7 +106,10 @@ class AiRouter(
 
     /** True when a cloud model is saved, so the on-device model is only a fallback. */
     fun hasCloudModel(): Boolean =
-        settings.modelsInOrder().any { it.id != RuntimeConfig.BUILTIN_PROFILE_ID && !Endpoints.isLocal(it.baseUrl) }
+        settings.modelsInOrder().any {
+            it.id != RuntimeConfig.BUILTIN_PROFILE_ID &&
+                (it.preset.kind == com.zaswix.agent.ApiKind.ANTIGRAVITY || !Endpoints.isLocal(it.baseUrl))
+        }
 
     /** Whether the on-device model is the one that will answer first, so loading it ahead of time pays off. */
     fun localFirst(): Boolean = settings.aiMode == AiMode.OFFLINE || !Connectivity.isOnline(context) || !hasCloudModel()

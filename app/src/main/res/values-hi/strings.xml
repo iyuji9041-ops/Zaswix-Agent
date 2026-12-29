@@ -242,16 +242,19 @@
     <string name="steps_load_failed">दर्ज कदम लोड नहीं हो सके।</string>
     <string name="no_steps">इस काम के लिए कोई कदम दर्ज नहीं हुआ।</string>
     <string name="step_of">कदम %1$d / %2$d\n\n%3$s</string>
-    <string name="help_antigravity">बिना API key के Termux में Google Antigravity चलाता है। पहले Setup &amp; Start दबाएँ, फिर Sign in with Google करें।</string>
-    <string name="agy_status_checking">Antigravity hub जाँचा जा रहा है…</string>
-    <string name="agy_status_hub_stopped">Hub localhost:1235 पर नहीं चल रहा है।</string>
-    <string name="agy_status_signed_out">Hub चल रहा है। चालू करने के लिए Google से sign in करें।</string>
-    <string name="agy_status_signed_in">%1$s के रूप में sign in है</string>
+    <string name="help_antigravity">Jarvis के अंदर सीधे Google Antigravity चलता है — न अलग Termux ऐप चाहिए, न API key। एक बार Install Antigravity दबाएँ, फिर Google से sign in करें।</string>
+    <string name="agy_status_checking">Antigravity जाँचा जा रहा है…</string>
+    <string name="agy_status_unsupported">Antigravity के लिए 64-bit ARM (arm64-v8a) फ़ोन चाहिए।</string>
+    <string name="agy_status_not_installed">अभी इंस्टॉल नहीं है (~89 MB का एक बार डाउनलोड)।</string>
+    <string name="agy_status_signed_out">तैयार (%1$s)। चालू करने के लिए Google से sign in करें।</string>
+    <string name="agy_status_signed_out_plain">तैयार। चालू करने के लिए Google से sign in करें।</string>
     <string name="agy_status_signed_in_generic">Google से sign in है</string>
-    <string name="agy_setup_start">Termux में Setup &amp; Start करें</string>
+    <string name="agy_status_signed_in_version">Google से sign in है (%1$s)</string>
+    <string name="agy_install">Antigravity इंस्टॉल करें</string>
+    <string name="agy_update">Antigravity अपडेट करें</string>
     <string name="agy_sign_in">Google से Sign in करें</string>
     <string name="agy_sign_out">Sign out</string>
     <string name="agy_signing_in">Google sign-in खुल रहा है… ब्राउज़र में लॉगिन पूरा करें।</string>
-    <string name="agy_termux_missing">पहले Termux इंस्टॉल करें और Jarvis को Run commands की अनुमति दें।</string>
-    <string name="agy_termux_started">Termux में setup शुरू हो गया है। पूरा होने पर वापस आएँ।</string>
+    <string name="agy_signing_in_browser">ब्राउज़र खुल गया है। Google sign-in पूरा करके वापस आएँ।</string>
+    <string name="agy_no_browser">Google sign-in खोलने के लिए कोई ब्राउज़र नहीं मिला।</string>
 </resources>

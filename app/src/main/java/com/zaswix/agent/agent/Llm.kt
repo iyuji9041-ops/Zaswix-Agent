@@ -74,7 +74,11 @@ object Llm {
     fun newSession(config: ProviderConfig, system: String, tools: List<ToolSpec>): ChatSession {
         require(config.runtimeClient != null || Endpoints.allowed(config.preset.kind, config.baseUrl)) { "Update this model to use HTTPS before connecting." }
         return when (config.preset.kind) {
-            ApiKind.ANTIGRAVITY -> AntigravitySession(config, system, tools)
+            ApiKind.ANTIGRAVITY -> {
+                val runner = EmbeddedAgyRuntime.current()
+                    ?: throw java.io.IOException("Antigravity runtime isn't ready yet.")
+                AntigravitySession(config, system, tools, runner)
+            }
             ApiKind.ANTHROPIC -> AnthropicSession(config, system, tools)
             ApiKind.OPENAI_COMPATIBLE -> OpenAiCompatibleSession(config, system, tools)
         }

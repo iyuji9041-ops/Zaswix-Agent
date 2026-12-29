@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Adapts the loopback Termux `agy-bridge.py` (`agy -p --output-format stream-json`) to [ChatSession].
+ * Adapts the embedded `agy` CLI (`agy -p --output-format stream-json`) to [ChatSession].
  * - Chat mode (`tools.isEmpty()`): streams live spoken deltas (markdown/URLs cleaned) and supports web search.
  * - Phone-control mode (`tools.isNotEmpty()`): uses a strict single-JSON-object tool protocol so [PhoneAgent] and
  *   [SensitiveActions] work unchanged.
@@ -14,7 +14,7 @@ class AntigravitySession(
     private val config: ProviderConfig,
     private val system: String,
     private val tools: List<ToolSpec>,
-    private val client: AntigravityClient = AntigravityClient(config.baseUrl),
+    private val runner: AgyRunner,
 ) : ChatSession {
 
     @Volatile private var conversationId: String? = null
@@ -33,7 +33,7 @@ class AntigravitySession(
 
     override fun cancel() {
         cancelled = true
-        activeRequestId?.let { client.cancel(it) }
+        activeRequestId?.let { runner.cancel(it) }
     }
 
     override fun seedHistory(exchanges: List<Pair<String, String>>) {
@@ -52,7 +52,7 @@ class AntigravitySession(
         var streamedAny = false
 
         val result = try {
-            client.chat(
+            runner.chat(
                 requestId = reqId,
                 prompt = prompt,
                 conversationId = conversationId,

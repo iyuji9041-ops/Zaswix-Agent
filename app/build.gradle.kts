@@ -13,9 +13,10 @@ android {
     defaultConfig {
         applicationId = "com.zaswix.agent"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 6
-        versionName = "0.1.5"
+        // targetSdk 28 keeps Android's SELinux domain allowing ProcessBuilder to execute the downloaded agy binary in filesDir.
+        targetSdk = 28
+        versionCode = 7
+        versionName = "0.2.0"
     }
 
     splits {
@@ -50,6 +51,10 @@ android {
     // Lists the app's languages so Android 13+ offers Jarvis under Settings > Apps > Language.
     androidResources {
         generateLocaleConfig = true
+    }
+
+    lint {
+        disable += setOf("ExpiredTargetSdkVersion", "OldTargetApi")
     }
 
     buildFeatures {

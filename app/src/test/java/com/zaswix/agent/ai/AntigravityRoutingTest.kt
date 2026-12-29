@@ -56,5 +56,6 @@ class AntigravityRoutingTest {
         settings.aiMode = AiMode.OFFLINE
         val router = AiRouter(app, settings, LocalServerManager(app, settings), { null })
         assertTrue(router.plan("hello", TaskKind.CHAT).isEmpty())
+        assertTrue(router.hasCloudModel())
     }
 }

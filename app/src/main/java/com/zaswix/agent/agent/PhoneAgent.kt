@@ -128,7 +128,7 @@ class PhoneAgent(
         hasFallback: Boolean = false,
     ): Outcome {
         val name = profile.name
-        compact = Endpoints.isLoopback(config.baseUrl)
+        compact = config.preset.kind != com.zaswix.agent.ApiKind.ANTIGRAVITY && Endpoints.isLoopback(config.baseUrl)
         val sessionStartedAt = android.os.SystemClock.elapsedRealtime()
         val session = Llm.newSession(config, staticPrompt(compact, settings.confirmSensitive), toolSpecs(compact, canScreenshot))
         session.setHasFallback(hasFallback)
