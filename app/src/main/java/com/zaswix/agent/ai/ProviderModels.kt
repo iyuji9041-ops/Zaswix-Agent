@@ -100,6 +100,17 @@ object ProviderModels {
                     .thenByDescending { versionScore(it) }
                     .thenBy { it.length },
             ).firstOrNull()
+            "deepseek" -> cleaned.sortedWith(
+                compareBy<String> {
+                    val low = it.lowercase()
+                    when {
+                        "chat" in low -> 0
+                        "v4" in low -> 1
+                        "reasoner" in low -> 2
+                        else -> 3
+                    }
+                }.thenByDescending { versionScore(it) }.thenBy { it.length },
+            ).firstOrNull()
             else -> cleaned.firstOrNull()
         }
     }
@@ -112,6 +123,7 @@ object ProviderModels {
                 "-codex" !in id && "instruct" !in id
             "anthropic" -> id.startsWith("claude-")
             "groq" -> "distil-whisper" !in id && "allam" !in id
+            "deepseek" -> id.startsWith("deepseek-")
             "openrouter" -> !id.endsWith(":vision") && "sdxl" !in id && "midjourney" !in id
             else -> true
         }

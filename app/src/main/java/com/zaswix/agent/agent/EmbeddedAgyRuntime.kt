@@ -22,6 +22,14 @@ data class AgyAuthState(
     val uiMessage: String = "",
 )
 
+data class AgyTokenStats(
+    val lastInput: Long = 0L,
+    val lastOutput: Long = 0L,
+    val lastThinking: Long = 0L,
+    val lastTotal: Long = 0L,
+    val lifetimeTotal: Long = 0L,
+)
+
 data class AgyChatResult(
     val conversationId: String,
     val text: String,
@@ -35,6 +43,7 @@ interface AgyRunner {
         prompt: String,
         conversationId: String?,
         model: String,
+        effort: String = "",
         isCancelled: () -> Boolean,
         onDelta: (String) -> Unit,
     ): AgyChatResult
@@ -62,11 +71,17 @@ class EmbeddedAgyRuntime(
     sealed class NdjsonEvent {
         data class Init(val conversationId: String) : NdjsonEvent()
         data class Delta(val conversationId: String, val textDelta: String) : NdjsonEvent()
-        data class Result(val conversationId: String, val status: String, val response: String) : NdjsonEvent()
+        data class Result(
+            val conversationId: String,
+            val status: String,
+            val response: String,
+            val usage: AgyTokenStats? = null,
+        ) : NdjsonEvent()
         data class Error(val message: String) : NdjsonEvent()
     }
 
     private val appContext = context.applicationContext
+    private val statsPrefs = appContext.getSharedPreferences("jarvis_agy", Context.MODE_PRIVATE)
     val agyHome = File(appContext.filesDir, "agy-home")
     private val binDir = File(agyHome, ".local/bin")
     private val workspaceDir = File(agyHome, "workspace")
@@ -350,11 +365,69 @@ class EmbeddedAgyRuntime(
         invalidateAuthCache()
     }
 
+    fun saveScreenshot(jpeg: ByteArray): String? = runCatching {
+        ensureDirs()
+        val file = File(workspaceDir, "screen.jpg")
+        file.writeBytes(jpeg)
+        file.absolutePath
+    }.getOrNull()
+
+    fun tokenStats(): AgyTokenStats = AgyTokenStats(
+        lastInput = statsPrefs.getLong("last_input", 0L),
+        lastOutput = statsPrefs.getLong("last_output", 0L),
+        lastThinking = statsPrefs.getLong("last_thinking", 0L),
+        lastTotal = statsPrefs.getLong("last_total", 0L),
+        lifetimeTotal = statsPrefs.getLong("lifetime_total", 0L),
+    )
+
+    private fun recordUsage(u: AgyTokenStats) {
+        val total = statsPrefs.getLong("lifetime_total", 0L) + u.lastTotal
+        statsPrefs.edit()
+            .putLong("last_input", u.lastInput)
+            .putLong("last_output", u.lastOutput)
+            .putLong("last_thinking", u.lastThinking)
+            .putLong("last_total", u.lastTotal)
+            .putLong("lifetime_total", total)
+            .apply()
+    }
+
+    private fun runQuickCommand(vararg args: String): Result<String> = runCatching {
+        if (!isInstalled()) throw IOException("Install Antigravity first.")
+        ensureDirs()
+        val proc = startProcess(listOf(binaryFile.absolutePath) + args)
+        val out = StringBuilder()
+        val reader = Thread {
+            runCatching {
+                proc.inputStream.bufferedReader().forEachLine { line ->
+                    if (out.length < 16_384) out.append(line).append('\n')
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        val finished = proc.waitFor(AUTH_TIMEOUT_SEC, TimeUnit.SECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            throw IOException("Command timed out.")
+        }
+        reader.join(1000)
+        val text = out.toString()
+        if (proc.exitValue() != 0) {
+            throw IOException(friendlyError(stripCliNoise(text).ifBlank { "Command failed (exit ${proc.exitValue()})." }))
+        }
+        text
+    }
+
+    /** Lists available model IDs from `agy models`. */
+    fun fetchModels(): Result<List<String>> = runQuickCommand("models").map { parseModelsOutput(it) }
+
+    /** Reads live quota / reset time output from `agy usage`. */
+    fun fetchUsage(): Result<String> = runQuickCommand("usage").map { parseUsageOutput(it) }
+
     override fun chat(
         requestId: String,
         prompt: String,
         conversationId: String?,
         model: String,
+        effort: String,
         isCancelled: () -> Boolean,
         onDelta: (String) -> Unit,
     ): AgyChatResult {
@@ -379,6 +452,11 @@ class EmbeddedAgyRuntime(
             if (safeModel.isNotEmpty() && !ProviderModels.isAuto(safeModel) && SAFE_ID.matches(safeModel)) {
                 add("--model")
                 add(safeModel)
+            }
+            val safeEffort = effort.trim().lowercase()
+            if (safeEffort in VALID_EFFORTS) {
+                add("--effort")
+                add(safeEffort)
             }
         }
 
@@ -427,6 +505,7 @@ class EmbeddedAgyRuntime(
                             if (ev.conversationId.isNotBlank()) convId = ev.conversationId
                             finalStatus = ev.status
                             if (ev.response.isNotEmpty()) finalText = ev.response
+                            ev.usage?.let { recordUsage(it) }
                         }
                         is NdjsonEvent.Error -> {
                             streamError = ev.message
@@ -503,6 +582,8 @@ class EmbeddedAgyRuntime(
         private const val LOGIN_TIMEOUT_SEC = 300L
         private const val CHAT_TIMEOUT_SEC = 120L
 
+        private val VALID_EFFORTS = setOf("none", "low", "medium", "high", "xhigh", "max")
+        private val ANSI = Regex("""\u001B\[[0-9;]*[A-Za-z]""")
         private val HEX_128 = Regex("^[0-9a-fA-F]{128}$")
         private val SAFE_ID = Regex("^[A-Za-z0-9._-]+$")
         private val OAUTH_URL = Regex("""https://accounts\.google\.com/[^\s"'<>]+""")
@@ -600,6 +681,36 @@ class EmbeddedAgyRuntime(
         fun extractOAuthUrl(line: String): String? =
             OAUTH_URL.find(line)?.value?.trimEnd('.', ',', ')', ']')
 
+        fun stripCliNoise(raw: String): String = raw
+            .replace(ANSI, "")
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("ERROR: logging before google.Init:") }
+            .joinToString("\n")
+
+        fun parseModelsOutput(raw: String): List<String> {
+            val cleaned = stripCliNoise(raw)
+            val ids = LinkedHashSet<String>()
+            cleaned.lineSequence().forEach { line ->
+                if (line.startsWith("Available") || line.startsWith("Model") && line.contains("ID", ignoreCase = true) ||
+                    line.startsWith("---") || line.startsWith("===")
+                ) return@forEach
+                val token = line.trimStart('*', '-', '•', ' ', '\t')
+                    .split(Regex("""\s+"""))
+                    .firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                if (token.length >= 2 && SAFE_ID.matches(token) && token.any { it.isLetter() } &&
+                    token.lowercase() !in setOf("usage:", "models", "default", "alias", "name", "id")
+                ) {
+                    ids += token
+                }
+            }
+            return ids.toList()
+        }
+
+        fun parseUsageOutput(raw: String): String = stripCliNoise(raw)
+
         fun parseNdjsonLine(raw: String): NdjsonEvent? {
             val line = raw.trim()
             if (!line.startsWith("{")) return null
@@ -616,10 +727,24 @@ class EmbeddedAgyRuntime(
                 }
                 "result" -> {
                     val r = ev.optJSONObject("result") ?: return null
+                    val u = r.optJSONObject("usage")
+                    val stats = if (u != null) {
+                        val inp = u.optLong("input_tokens", 0L)
+                        val out = u.optLong("output_tokens", 0L)
+                        val think = u.optLong("thinking_tokens", 0L)
+                        val tot = u.optLong("total_tokens", inp + out + think)
+                        AgyTokenStats(
+                            lastInput = inp,
+                            lastOutput = out,
+                            lastThinking = think,
+                            lastTotal = tot,
+                        )
+                    } else null
                     NdjsonEvent.Result(
                         conversationId = r.optString("conversation_id"),
                         status = r.optString("status", "SUCCESS"),
                         response = r.optString("response"),
+                        usage = stats,
                     )
                 }
                 "error" -> NdjsonEvent.Error(ev.optString("error").ifBlank { "Antigravity error." })

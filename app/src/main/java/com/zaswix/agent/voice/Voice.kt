@@ -72,8 +72,8 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
 
     private fun speakLocally(text: String, onDone: () -> Unit) {
         if (offlineOnly) { speak(text, onDone); return }
-        // Kokoro v0_19 is English-only; use Android's neural voice for Hindi/Hinglish text.
-        val useKokoro = kokoroReady && settings.voiceEngine != "system" && settings.speechLanguage != "hi" && !ReplyLanguage.hasDevanagari(text)
+        // Kokoro v0_19 is English-only; use it for English and Roman Hinglish even in Hindi mode, falling back only for Devanagari.
+        val useKokoro = kokoroReady && settings.voiceEngine != "system" && !ReplyLanguage.hasDevanagari(text)
         if (useKokoro) {
             measurable = true
             speakingWithKokoro = true
@@ -102,9 +102,7 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
      * meanwhile. Only Kokoro uses this; the other voices start quickly enough without it.
      */
     fun prepare(text: String) {
-        if (cloudConfig() == null && kokoroReady && settings.voiceEngine != "system" &&
-            settings.speechLanguage != "hi" && !ReplyLanguage.hasDevanagari(text)
-        ) {
+        if (cloudConfig() == null && kokoroReady && settings.voiceEngine != "system" && !ReplyLanguage.hasDevanagari(text)) {
             Kokoro.prepare(app, text, settings.kokoroSpeaker, settings.voiceSpeed)
         }
     }

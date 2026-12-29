@@ -57,6 +57,7 @@ class AntigravitySession(
                 prompt = prompt,
                 conversationId = conversationId,
                 model = config.model.ifBlank { "auto" },
+                effort = config.effort,
                 isCancelled = { cancelled },
                 onDelta = { delta ->
                     if (tools.isEmpty()) {
@@ -108,7 +109,16 @@ class AntigravitySession(
         if (toolOutputs.isNotEmpty()) {
             append("Tool results:\n")
             toolOutputs.forEach { out ->
-                append("- [").append(if (out.isError) "ERROR" else "OK").append("] ").append(out.text).append("\n")
+                append("- [").append(if (out.isError) "ERROR" else "OK").append("] ").append(out.text)
+                val jpeg = out.imageJpeg
+                if (jpeg != null && jpeg.isNotEmpty()) {
+                    val savedPath = EmbeddedAgyRuntime.current()?.saveScreenshot(jpeg)
+                    if (savedPath != null) {
+                        append(" (Screenshot saved at ").append(savedPath)
+                            .append(" — use view_file on it to inspect the screen visually.)")
+                    }
+                }
+                append("\n")
             }
         }
         if (!userText.isNullOrBlank()) {

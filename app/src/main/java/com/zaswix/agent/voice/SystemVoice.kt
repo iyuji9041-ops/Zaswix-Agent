@@ -69,9 +69,10 @@ class SystemVoice(context: Context) : VoiceEngine {
         val wantedName = voiceName.trim()
         val wantedLocale = locale
         if (wantedName == appliedVoiceName && wantedLocale == appliedLocale) return
-        appliedVoiceName = wantedName
-        appliedLocale = wantedLocale
-        applySelection(tts, wantedName, wantedLocale)
+        if (applySelection(tts, wantedName, wantedLocale)) {
+            appliedVoiceName = wantedName
+            appliedLocale = wantedLocale
+        }
     }
 
     override fun speak(text: String, onDone: () -> Unit) {
@@ -105,6 +106,7 @@ class SystemVoice(context: Context) : VoiceEngine {
         val name: String,
         val label: String,
         val languageTag: String,
+        val isOnline: Boolean = false,
     )
 
     companion object {
@@ -113,18 +115,27 @@ class SystemVoice(context: Context) : VoiceEngine {
          * - Named voice -> lock that exact voice.
          * - Otherwise -> lock the engine's single defaultVoice (never switching hi-IN/en-US mid-chat).
          * - Only if defaultVoice is unavailable -> use [fallbackLocale].
+         * Returns true only when a voice/language was successfully applied so failures are retried.
          */
-        internal fun applySelection(engine: TextToSpeech, voiceName: String, fallbackLocale: Locale?) {
+        internal fun applySelection(engine: TextToSpeech, voiceName: String, fallbackLocale: Locale?): Boolean {
             val wanted = voiceName.trim()
             if (wanted.isNotEmpty()) {
                 val match = engine.voices?.firstOrNull { it.name == wanted }
-                if (match != null && engine.setVoice(match) == TextToSpeech.SUCCESS) return
+                if (match != null) {
+                    val ok = engine.setVoice(match) == TextToSpeech.SUCCESS
+                    if (ok) return true
+                    android.util.Log.w("SystemVoice", "setVoice failed for $wanted")
+                } else {
+                    android.util.Log.w("SystemVoice", "requested voice not found: $wanted")
+                }
             }
             val def = engine.defaultVoice
-            if (def != null && engine.setVoice(def) == TextToSpeech.SUCCESS) return
+            if (def != null && engine.setVoice(def) == TextToSpeech.SUCCESS) return wanted.isEmpty()
             if (fallbackLocale != null && engine.isLanguageAvailable(fallbackLocale) >= TextToSpeech.LANG_AVAILABLE) {
                 engine.language = fallbackLocale
+                return wanted.isEmpty()
             }
+            return false
         }
 
         internal fun priorityFor(languageTag: String): Int = when {
@@ -148,10 +159,10 @@ class SystemVoice(context: Context) : VoiceEngine {
                             .filter { !it.isNetworkConnectionRequired || it.locale.language in setOf("en", "hi") }
                             .map { v ->
                                 val tag = v.locale.toLanguageTag()
-                                val offline = if (v.isNetworkConnectionRequired) " · online" else ""
-                                VoiceOption(v.name, "${v.locale.displayName} · ${v.name}$offline", tag)
+                                val offlineTag = if (v.isNetworkConnectionRequired) " · online" else " · offline"
+                                VoiceOption(v.name, "${v.locale.displayName} · ${v.name}$offlineTag", tag, v.isNetworkConnectionRequired)
                             }
-                            .sortedWith(compareBy({ priorityFor(it.languageTag) }, { it.label }))
+                            .sortedWith(compareBy({ priorityFor(it.languageTag) }, { if (it.isOnline) 1 else 0 }, { it.label }))
                     }.getOrDefault(emptyList())
                 } else {
                     emptyList()

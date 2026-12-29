@@ -15,8 +15,8 @@ android {
         minSdk = 26
         // targetSdk 28 keeps Android's SELinux domain allowing ProcessBuilder to execute the downloaded agy binary in filesDir.
         targetSdk = 28
-        versionCode = 8
-        versionName = "0.2.1"
+        versionCode = 9
+        versionName = "0.2.2"
     }
 
     splits {

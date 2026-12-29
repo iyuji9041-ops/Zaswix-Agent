@@ -50,16 +50,19 @@ class AntigravitySessionTest {
 
     @Test fun streamsDeltasAndReusesConversationId() {
         val seenConvIds = mutableListOf<String?>()
+        val seenEfforts = mutableListOf<String>()
         val fake = object : AgyRunner {
             override fun chat(
                 requestId: String,
                 prompt: String,
                 conversationId: String?,
                 model: String,
+                effort: String,
                 isCancelled: () -> Boolean,
                 onDelta: (String) -> Unit,
             ): AgyChatResult {
                 seenConvIds += conversationId
+                seenEfforts += effort
                 onDelta("Aaj ")
                 onDelta("**dhoop** hai.")
                 return AgyChatResult("conv-42", "Aaj **dhoop** hai.", "SUCCESS")
@@ -69,7 +72,7 @@ class AntigravitySessionTest {
         }
         val preset = com.zaswix.agent.PROVIDERS.first { it.id == "antigravity" }
         val session = AntigravitySession(
-            com.zaswix.agent.ProviderConfig(preset, preset.defaultBaseUrl, "", "auto", ""),
+            com.zaswix.agent.ProviderConfig(preset, preset.defaultBaseUrl, "", "auto", "high"),
             "Be helpful.",
             emptyList(),
             fake,
@@ -81,5 +84,6 @@ class AntigravitySessionTest {
 
         session.send("Aur kal?", emptyList())
         assertEquals(listOf(null, "conv-42"), seenConvIds)
+        assertEquals(listOf("high", "high"), seenEfforts)
     }
 }

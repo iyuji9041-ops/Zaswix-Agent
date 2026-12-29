@@ -105,6 +105,8 @@ class SettingsFragment : Fragment() {
         ui.islandSwitch.setOnCheckedChangeListener { _, v -> settings.showIsland = v }
         ui.screenshotSwitch.isChecked = settings.allowScreenshots
         ui.screenshotSwitch.setOnCheckedChangeListener { _, v -> settings.allowScreenshots = v }
+        ui.showCursorSwitch.isChecked = settings.showAgentCursor
+        ui.showCursorSwitch.setOnCheckedChangeListener { _, v -> settings.showAgentCursor = v }
 
         ui.rerunSetup.setOnClickListener {
             startActivity(Intent(requireContext(), OnboardingActivity::class.java))
