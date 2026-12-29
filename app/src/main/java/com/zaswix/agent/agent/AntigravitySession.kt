@@ -1,14 +1,12 @@
 package com.zaswix.agent.agent
 
 import com.zaswix.agent.ProviderConfig
-import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
 import java.util.UUID
 
 /**
- * Adapts Antigravity's local `agy --hub` cascade session to Jarvis's [ChatSession] interface.
- * - Chat mode (`tools.isEmpty()`): sends concise spoken-style instructions (live web search allowed) and cleans markdown/URLs.
+ * Adapts the loopback Termux `agy-bridge.py` (`agy -p --output-format stream-json`) to [ChatSession].
+ * - Chat mode (`tools.isEmpty()`): streams live spoken deltas (markdown/URLs cleaned) and supports web search.
  * - Phone-control mode (`tools.isNotEmpty()`): uses a strict single-JSON-object tool protocol so [PhoneAgent] and
  *   [SensitiveActions] work unchanged.
  */
@@ -19,10 +17,10 @@ class AntigravitySession(
     private val client: AntigravityClient = AntigravityClient(config.baseUrl),
 ) : ChatSession {
 
-    @Volatile private var cascadeId: String? = null
+    @Volatile private var conversationId: String? = null
+    @Volatile private var activeRequestId: String? = null
     @Volatile private var cancelled = false
     @Volatile private var statusListener: ((String) -> Unit)? = null
-    private var stepOffset = 0
     private var seededHistory: List<Pair<String, String>> = emptyList()
     private var sentSystem = false
 
@@ -35,7 +33,7 @@ class AntigravitySession(
 
     override fun cancel() {
         cancelled = true
-        cascadeId?.let { client.cancelCascade(it) }
+        activeRequestId?.let { client.cancel(it) }
     }
 
     override fun seedHistory(exchanges: List<Pair<String, String>>) {
@@ -47,81 +45,42 @@ class AntigravitySession(
 
     override fun send(userText: String?, toolOutputs: List<ToolOutput>, onText: (String) -> Unit): AssistantTurn {
         cancelled = false
-        val id = cascadeId ?: client.startCascade().also { cascadeId = it }
+        val reqId = UUID.randomUUID().toString()
+        activeRequestId = reqId
+        statusListener?.invoke("Thinking with Antigravity…")
         val prompt = buildPrompt(userText, toolOutputs)
-        client.sendMessage(id, prompt)
+        var streamedAny = false
 
-        val deadline = System.currentTimeMillis() + TURN_TIMEOUT_MS
-        var lastEmitted = ""
-        var latestReply = ""
-
-        while (System.currentTimeMillis() < deadline) {
-            if (cancelled) return AssistantTurn("", emptyList(), stopNote = "Cancelled")
-            val steps = client.trajectorySteps(id, stepOffset)
-            val result = inspectSteps(steps, lastEmitted, onText)
-            lastEmitted = result.emitted
-            if (result.text.isNotBlank()) latestReply = result.text
-
-            if (result.error != null) throw IOException(result.error)
-            if (result.done) {
-                stepOffset += steps.length()
-                val raw = latestReply.trim()
-                if (tools.isEmpty()) {
-                    val cleaned = cleanSpokenText(raw)
-                    if (cleaned.isNotBlank() && lastEmitted.isEmpty()) onText(cleaned)
-                    return AssistantTurn(cleaned, emptyList())
-                }
-                return parseToolOrReply(raw, tools.mapTo(HashSet()) { it.name })
-            }
-            try {
-                Thread.sleep(POLL_MS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return AssistantTurn("", emptyList(), stopNote = "Interrupted")
-            }
-        }
-        throw IOException("Antigravity timed out waiting for a reply.")
-    }
-
-    private data class PollResult(
-        val text: String,
-        val emitted: String,
-        val done: Boolean,
-        val error: String?,
-    )
-
-    private fun inspectSteps(steps: JSONArray, alreadyEmitted: String, onText: (String) -> Unit): PollResult {
-        var latest = ""
-        var emitted = alreadyEmitted
-        var done = false
-        var error: String? = null
-        for (i in 0 until steps.length()) {
-            val step = steps.optJSONObject(i) ?: continue
-            val status = step.optString("status")
-            step.optJSONObject("errorMessage")?.optJSONObject("error")?.let { errObj ->
-                val msg = errObj.optString("userErrorMessage").ifBlank { errObj.optString("shortError") }
-                if (msg.isNotBlank() && status == STATUS_ERROR) error = msg
-            }
-            val planner = step.optJSONObject("plannerResponse") ?: continue
-            val text = planner.optString("modifiedResponse").ifBlank { planner.optString("response") }
-            if (text.isNotBlank()) {
-                latest = text
-                // Stream delta only for plain chat (never stream raw JSON tool calls to TTS).
-                if (tools.isEmpty()) {
-                    val clean = cleanSpokenText(text)
-                    if (clean.length > emitted.length && clean.startsWith(emitted)) {
-                        onText(clean.substring(emitted.length))
-                        emitted = clean
+        val result = try {
+            client.chat(
+                requestId = reqId,
+                prompt = prompt,
+                conversationId = conversationId,
+                model = config.model.ifBlank { "auto" },
+                isCancelled = { cancelled },
+                onDelta = { delta ->
+                    if (tools.isEmpty()) {
+                        val cleaned = delta.replace(MARKDOWN, "")
+                        if (cleaned.isNotEmpty()) {
+                            streamedAny = true
+                            onText(cleaned)
+                        }
                     }
-                }
-            }
-            if (status == STATUS_DONE || status == STATUS_CANCELED || status == STATUS_INTERRUPTED) {
-                done = true
-            } else if (status == STATUS_RUNNING || status == STATUS_GENERATING) {
-                statusListener?.invoke("Thinking with Antigravity…")
-            }
+                },
+            )
+        } finally {
+            if (activeRequestId == reqId) activeRequestId = null
         }
-        return PollResult(latest, emitted, done, error)
+
+        if (result.conversationId.isNotBlank()) conversationId = result.conversationId
+        if (cancelled) return AssistantTurn("", emptyList(), stopNote = "Cancelled")
+
+        if (tools.isEmpty()) {
+            val cleaned = cleanSpokenText(result.text)
+            if (cleaned.isNotBlank() && !streamedAny) onText(cleaned)
+            return AssistantTurn(cleaned, emptyList())
+        }
+        return parseToolOrReply(result.text, tools.mapTo(HashSet()) { it.name })
     }
 
     private fun buildPrompt(userText: String?, toolOutputs: List<ToolOutput>): String = buildString {
@@ -129,7 +88,7 @@ class AntigravitySession(
             sentSystem = true
             append(system.trim()).append("\n")
             if (tools.isEmpty()) {
-                append("\nVoice reply rules: answer in 1-3 short conversational sentences, no markdown, no code blocks, no raw URLs. You may use web search for live facts like weather or news.\n")
+                append("\nVoice reply rules: answer in 1-3 short conversational sentences, no markdown, no code blocks, no raw URLs. You may use search_web for live facts like weather or news.\n")
             } else {
                 append("\nRespond ONLY with ONE JSON object and no extra text:\n")
                 append("- To call a tool: {\"tool\":\"<name>\",\"arguments\":{...}}\n")
@@ -158,14 +117,6 @@ class AntigravitySession(
     }
 
     companion object {
-        private const val POLL_MS = 350L
-        private const val TURN_TIMEOUT_MS = 90_000L
-        private const val STATUS_DONE = "CORTEX_STEP_STATUS_DONE"
-        private const val STATUS_ERROR = "CORTEX_STEP_STATUS_ERROR"
-        private const val STATUS_RUNNING = "CORTEX_STEP_STATUS_RUNNING"
-        private const val STATUS_GENERATING = "CORTEX_STEP_STATUS_GENERATING"
-        private const val STATUS_CANCELED = "CORTEX_STEP_STATUS_CANCELED"
-        private const val STATUS_INTERRUPTED = "CORTEX_STEP_STATUS_INTERRUPTED"
         private val CODE_FENCE = Regex("""```[\s\S]*?```""")
         private val JSON_FENCE = Regex("""```(?:json)?\s*([\s\S]*?)\s*```""", RegexOption.IGNORE_CASE)
         private val URL = Regex("""https?://\S+""")
