@@ -1,149 +1,170 @@
 package com.zaswix.agent.agent
 
 import com.zaswix.agent.ai.Endpoints
-import com.zaswix.agent.ai.ServerHealth
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Lightweight Connect-RPC JSON client for Google Antigravity's local `agy --hub` server
- * (`http://localhost:1235`). Uses no protobuf/Wire dependencies and no binary patching.
+ * Lightweight HTTP/NDJSON client for the loopback Termux `agy-bridge.py` server
+ * (`http://127.0.0.1:1235`). Uses official `agy` CLI streaming JSON with no CSRF hacks.
  */
 class AntigravityClient(
     baseUrl: String,
     private val http: OkHttpClient = defaultHttp,
 ) {
     private val origin: String = Endpoints.origin(baseUrl)?.trimEnd('/')
-        ?: throw IllegalArgumentException("Invalid Antigravity hub URL: $baseUrl")
-
-    @Volatile private var csrfToken: String? = null
+        ?: throw IllegalArgumentException("Invalid Antigravity bridge URL: $baseUrl")
 
     data class AuthState(
         val hasValidAuth: Boolean,
         val uiMessage: String = "",
-        val verificationUrl: String? = null,
-        val displayName: String = "",
     )
 
-    fun isHubUp(): Boolean = ServerHealth.checkHub(origin) == ServerHealth.State.OK
+    data class ChatResult(
+        val conversationId: String,
+        val text: String,
+        val status: String,
+    )
 
-    fun fetchCsrfToken(forceRefresh: Boolean = false): String? {
-        if (!forceRefresh) csrfToken?.takeIf { it.isNotBlank() }?.let { return it }
-        val req = Request.Builder()
-            .url("$origin/")
-            .header("User-Agent", "Zaswix-Agent")
-            .get()
-            .build()
+    fun isHubUp(): Boolean {
+        val req = Request.Builder().url("$origin/health").get().build()
         return runCatching {
-            http.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty().take(128 * 1024)
-                extractCsrf(resp.header(CSRF_HEADER), body)?.also { csrfToken = it }
+            healthHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val body = resp.body?.string().orEmpty()
+                JSONObject(body).optString("engine") == "agy-bridge"
             }
-        }.getOrNull()
-    }
-
-    private fun callRpc(method: String, payload: JSONObject = JSONObject(), timeoutClient: OkHttpClient = http): JSONObject {
-        val token = fetchCsrfToken(forceRefresh = false)
-        val first = executeRpc(method, payload, token, timeoutClient)
-        if (first.code == 401 || first.code == 403) {
-            val refreshed = fetchCsrfToken(forceRefresh = true)
-            if (!refreshed.isNullOrBlank() && refreshed != token) {
-                return parseRpcResponse(method, executeRpc(method, payload, refreshed, timeoutClient))
-            }
-        }
-        return parseRpcResponse(method, first)
-    }
-
-    private data class RawResponse(val code: Int, val body: String)
-
-    private fun executeRpc(method: String, payload: JSONObject, token: String?, client: OkHttpClient): RawResponse {
-        val req = Request.Builder()
-            .url("$origin/exa.language_server_pb.LanguageServerService/$method")
-            .apply { if (!token.isNullOrBlank()) header(CSRF_HEADER, token) }
-            .post(payload.toString().toRequestBody(JSON_TYPE))
-            .build()
-        return client.newCall(req).execute().use { resp ->
-            RawResponse(resp.code, resp.body?.string().orEmpty())
-        }
-    }
-
-    private fun parseRpcResponse(method: String, resp: RawResponse): JSONObject {
-        if (resp.code !in 200..299) {
-            throw IOException("Antigravity $method failed (HTTP ${resp.code}): ${resp.body.take(240)}")
-        }
-        return if (resp.body.isBlank()) JSONObject() else JSONObject(resp.body)
+        }.getOrDefault(false)
     }
 
     fun authStatus(): AuthState {
-        val json = callRpc("GetAuthStatus")
-        return parseAuthResult(json.optJSONObject("authResult"))
-    }
-
-    /** Starts browser OAuth login. `agy --hub` waits until login completes or returns a verification URL. */
-    fun login(): AuthState {
-        val loginClient = http.newBuilder().readTimeout(120, TimeUnit.SECONDS).callTimeout(125, TimeUnit.SECONDS).build()
-        val json = callRpc("Login", JSONObject().put("isGcpTos", false), loginClient)
-        return parseAuthResult(json.optJSONObject("authResult"))
+        val req = Request.Builder().url("$origin/auth/status").get().build()
+        return http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (resp.code == 404) {
+                throw IOException("Old Antigravity server detected. Tap Setup & Start to update the Termux bridge.")
+            }
+            if (!resp.isSuccessful) {
+                throw IOException("Antigravity auth check failed (HTTP ${resp.code}): ${body.take(200)}")
+            }
+            val json = JSONObject(body)
+            AuthState(
+                hasValidAuth = json.optBoolean("hasValidAuth", false),
+                uiMessage = json.optString("uiMessage"),
+            )
+        }
     }
 
     fun logout() {
-        callRpc("AuthLogout")
-        csrfToken = null
-    }
-
-    fun userDisplayName(): String {
-        val user = callRpc("GetUserStatus").optJSONObject("userStatus") ?: return ""
-        return user.optString("name").ifBlank { user.optString("email") }
-    }
-
-    fun startCascade(): String {
-        val json = callRpc("StartCascade", JSONObject())
-        return json.optString("cascadeId").ifBlank {
-            throw IOException("Antigravity StartCascade returned no cascadeId.")
+        val req = Request.Builder()
+            .url("$origin/auth/logout")
+            .post("{}".toRequestBody(JSON_TYPE))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val body = resp.body?.string().orEmpty()
+                throw IOException("Antigravity logout failed (HTTP ${resp.code}): ${body.take(200)}")
+            }
         }
     }
 
-    fun sendMessage(cascadeId: String, text: String) {
-        val payload = JSONObject()
-            .put("cascadeId", cascadeId)
-            .put("items", JSONArray().put(JSONObject().put("text", text)))
-        callRpc("SendUserCascadeMessage", payload)
-    }
-
-    fun trajectorySteps(cascadeId: String, offset: Int): JSONArray {
-        val payload = JSONObject()
-            .put("cascadeId", cascadeId)
-            .put("stepOffset", offset)
-        return callRpc("GetCascadeTrajectorySteps", payload).optJSONArray("steps") ?: JSONArray()
-    }
-
-    fun cancelCascade(cascadeId: String) {
+    fun cancel(requestId: String) {
         runCatching {
-            callRpc("CancelCascadeInvocation", JSONObject().put("cascadeId", cascadeId))
+            val payload = JSONObject().put("requestId", requestId)
+            val req = Request.Builder()
+                .url("$origin/cancel")
+                .post(payload.toString().toRequestBody(JSON_TYPE))
+                .build()
+            healthHttp.newCall(req).execute().close()
         }
     }
 
-    private fun parseAuthResult(auth: JSONObject?): AuthState {
-        if (auth == null) return AuthState(hasValidAuth = false)
-        return AuthState(
-            hasValidAuth = auth.optBoolean("hasValidAuth", false),
-            uiMessage = auth.optString("uiMessage"),
-            verificationUrl = extractLoginUrl(auth),
-        )
+    /**
+     * Streams a turn via `POST /chat` (NDJSON from `agy -p --output-format stream-json`).
+     * Invokes [onDelta] for each `step_update.text_delta` chunk as it arrives.
+     */
+    fun chat(
+        requestId: String,
+        prompt: String,
+        conversationId: String?,
+        model: String,
+        isCancelled: () -> Boolean,
+        onDelta: (String) -> Unit,
+    ): ChatResult {
+        val payload = JSONObject()
+            .put("requestId", requestId)
+            .put("prompt", prompt)
+            .put("model", model)
+            .apply { if (!conversationId.isNullOrBlank()) put("conversationId", conversationId) }
+
+        val req = Request.Builder()
+            .url("$origin/chat")
+            .post(payload.toString().toRequestBody(JSON_TYPE))
+            .build()
+
+        chatHttp.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                val body = resp.body?.string().orEmpty()
+                throw IOException("Antigravity chat failed (HTTP ${resp.code}): ${body.take(240)}")
+            }
+            val source = resp.body?.charStream()?.buffered()
+                ?: throw IOException("Antigravity returned an empty response.")
+            var convId = conversationId.orEmpty()
+            val accumulated = StringBuilder()
+            var finalText: String? = null
+            var finalStatus = "SUCCESS"
+
+            source.forEachLine { raw ->
+                if (isCancelled()) return@forEachLine
+                val line = raw.trim()
+                if (!line.startsWith("{")) return@forEachLine
+                val ev = runCatching { JSONObject(line) }.getOrNull() ?: return@forEachLine
+                when (ev.optString("event")) {
+                    "init" -> ev.optString("conversation_id").takeIf { it.isNotBlank() }?.let { convId = it }
+                    "step_update" -> {
+                        val su = ev.optJSONObject("step_update") ?: return@forEachLine
+                        su.optString("conversation_id").takeIf { it.isNotBlank() }?.let { convId = it }
+                        if (su.optString("step_type") == "agent_response") {
+                            val delta = su.optString("text_delta")
+                            if (delta.isNotEmpty()) {
+                                accumulated.append(delta)
+                                onDelta(delta)
+                            }
+                        }
+                    }
+                    "result" -> {
+                        val r = ev.optJSONObject("result") ?: return@forEachLine
+                        r.optString("conversation_id").takeIf { it.isNotBlank() }?.let { convId = it }
+                        finalStatus = r.optString("status", "SUCCESS")
+                        val response = r.optString("response")
+                        if (response.isNotEmpty()) finalText = response
+                    }
+                    "error" -> throw IOException(ev.optString("error").ifBlank { "Antigravity bridge error." })
+                }
+            }
+
+            if (isCancelled()) return ChatResult(convId, "", "CANCELLED")
+            val text = (finalText ?: accumulated.toString()).trim()
+            if (finalStatus.equals("ERROR", ignoreCase = true) || finalStatus.equals("FAILED", ignoreCase = true)) {
+                throw IOException(text.ifBlank { "Antigravity returned status $finalStatus." })
+            }
+            return ChatResult(convId, text, finalStatus)
+        }
     }
 
     companion object {
-        private const val CSRF_HEADER = "x-codeium-csrf-token"
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val CSRF_JSON = Regex(""""csrf(?:_t|T)oken"\s*:\s*"([^"]+)"""")
-        private val CSRF_HTML = Regex("""csrf-token["']\s+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-        private val OAUTH_URL = Regex("""https://accounts\.google\.com/[^\s"'<>]+""")
+
+        private val healthHttp: OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .connectTimeout(1, TimeUnit.SECONDS)
+            .readTimeout(2, TimeUnit.SECONDS)
+            .build()
 
         internal val defaultHttp: OkHttpClient = OkHttpClient.Builder()
             .followRedirects(false)
@@ -151,25 +172,10 @@ class AntigravityClient(
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
 
-        fun extractCsrf(headerValue: String?, body: String): String? {
-            headerValue?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-            CSRF_JSON.find(body)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-            CSRF_HTML.find(body)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-            return null
-        }
-
-        fun extractLoginUrl(authResult: JSONObject?): String? {
-            if (authResult == null) return null
-            val candidates = listOf(
-                authResult.optJSONObject("verificationRequired")?.optString("verificationUrl"),
-                authResult.optJSONObject("ineligible")?.optString("verificationUrl"),
-            )
-            return candidates.firstNotNullOfOrNull { raw ->
-                raw?.trim()?.takeIf { it.startsWith("https://") }
-            }
-        }
-
-        fun extractOAuthUrl(text: String): String? =
-            OAUTH_URL.find(text)?.value?.trimEnd('.', ',', ')', ';')
+        private val chatHttp: OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .build()
     }
 }

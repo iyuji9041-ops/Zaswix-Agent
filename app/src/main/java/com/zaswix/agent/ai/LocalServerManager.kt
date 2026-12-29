@@ -108,38 +108,24 @@ class LocalServerManager(context: Context, private val settings: Settings) {
         return result
     }
 
-    /** Launches Termux foreground session running the one-time Antigravity CLI installer. */
-    fun requestInstallAntigravity(): StartResult {
+    private fun assetBase64(name: String): String =
+        app.assets.open(name).use { android.util.Base64.encodeToString(it.readBytes(), android.util.Base64.NO_WRAP) }
+
+    private fun runBashInTermux(cmd: String, background: Boolean): StartResult {
         val result = when {
             !isTermuxInstalled() -> StartResult.NO_TERMUX
             else -> try {
-                val script = listOf(
-                    "#!/data/data/com.termux/files/usr/bin/bash",
-                    "PORT=\"${'$'}{AGY_HUB_PORT:-1235}\"",
-                    "LOG=\"${'$'}HOME/.jarvis/antigravity.log\"",
-                    "AGY=\"${'$'}(command -v agy || echo ${'$'}HOME/.local/bin/agy)\"",
-                    "[ -x \"${'$'}AGY\" ] || AGY=\"${'$'}HOME/.gemini/bin/agy\"",
-                    "umask 077; : > \"${'$'}LOG\"; chmod 600 \"${'$'}LOG\"",
-                    "nohup \"${'$'}AGY\" --hub --hub-port=\"${'$'}PORT\" --app_data_dir=antigravity-cli >>\"${'$'}LOG\" 2>&1 </dev/null &",
-                ).joinToString("\n")
-                val b64 = android.util.Base64.encodeToString(script.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP)
-                val cmd = "mkdir -p ~/.jarvis && " +
-                    "if ! command -v curl >/dev/null 2>&1; then pkg install -y curl; fi && " +
-                    "curl -fsSL https://antigravity.google/cli/install.sh | bash && " +
-                    "echo '$b64' | base64 -d > ~/.jarvis/start-antigravity.sh && " +
-                    "chmod 700 ~/.jarvis/start-antigravity.sh && " +
-                    "bash ~/.jarvis/start-antigravity.sh"
                 val intent = Intent(RUN_COMMAND_ACTION)
                     .setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService")
                     .putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
                     .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-lc", cmd))
                     .putExtra("com.termux.RUN_COMMAND_WORKDIR", TERMUX_HOME)
-                    .putExtra("com.termux.RUN_COMMAND_BACKGROUND", false)
+                    .putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
                 if (app.startService(intent) != null) StartResult.SENT else StartResult.FAILED
             } catch (_: SecurityException) {
                 StartResult.NO_PERMISSION
             } catch (e: RuntimeException) {
-                Log.w(TAG, "could not launch Antigravity installer in Termux", e)
+                Log.w(TAG, "could not launch Termux command", e)
                 StartResult.FAILED
             }
         }
@@ -147,20 +133,51 @@ class LocalServerManager(context: Context, private val settings: Settings) {
         return result
     }
 
-    /** Starts the Antigravity hub inside Termux and waits until it responds on `/`. */
+    /** Launches Termux foreground session installing python/agy (if missing) and deploying agy-bridge.py. */
+    fun requestInstallAntigravity(): StartResult {
+        val bridgeB64 = runCatching { assetBase64("agy-bridge.py") }.getOrElse {
+            lastStart = StartResult.FAILED
+            return StartResult.FAILED
+        }
+        val startB64 = runCatching { assetBase64("start-antigravity.sh") }.getOrElse {
+            lastStart = StartResult.FAILED
+            return StartResult.FAILED
+        }
+        val cmd = "mkdir -p ~/.jarvis && chmod 700 ~/.jarvis && " +
+            "if ! command -v curl >/dev/null 2>&1; then pkg install -y curl; fi && " +
+            "if ! command -v python3 >/dev/null 2>&1; then pkg install -y python; fi && " +
+            "if [ ! -x ~/.local/bin/agy ] && [ ! -x ~/.gemini/bin/agy ] && ! command -v agy >/dev/null 2>&1; then " +
+            "curl -fsSL https://antigravity.google/cli/install.sh | bash; fi && " +
+            "echo '$bridgeB64' | base64 -d > ~/.jarvis/agy-bridge.py && " +
+            "echo '$startB64' | base64 -d > ~/.jarvis/start-antigravity.sh && " +
+            "chmod 700 ~/.jarvis/agy-bridge.py ~/.jarvis/start-antigravity.sh && " +
+            "bash ~/.jarvis/start-antigravity.sh && " +
+            "echo 'Antigravity bridge is running on 127.0.0.1:1235. Return to Jarvis.'"
+        return runBashInTermux(cmd, background = false)
+    }
+
+    /** Opens Termux foreground session running the official `agy login` Google OAuth command. */
+    fun requestLoginAntigravity(): StartResult {
+        val cmd = "AGY=\"\$(command -v agy || echo \"\$HOME/.local/bin/agy\")\"; " +
+            "[ -x \"\$AGY\" ] || AGY=\"\$HOME/.gemini/bin/agy\"; " +
+            "\"\$AGY\" login && echo 'Login complete! Return to Jarvis.'"
+        return runBashInTermux(cmd, background = false)
+    }
+
+    /** Starts agy-bridge.py inside Termux (without failing with Error 150 when missing) and waits for `/health`. */
     fun prepareHub(baseUrl: String, hasAlternative: Boolean, status: (String) -> Unit): Boolean {
-        val origin = Endpoints.origin(baseUrl) ?: return false
-        var h = ServerHealth.checkHub(origin)
-        if (h == ServerHealth.State.OK) return true
-        if (h == ServerHealth.State.DOWN) requestStartScript(ANTIGRAVITY_SCRIPT_PATH, requireAutoStart = false)
+        val client = com.zaswix.agent.agent.AntigravityClient(baseUrl)
+        if (client.isHubUp()) return true
+        if (throttle.tryAcquire()) {
+            runBashInTermux("if [ -x ~/.jarvis/start-antigravity.sh ]; then bash ~/.jarvis/start-antigravity.sh; fi", background = true)
+        }
         if (hasAlternative) return false
-        status("Starting Antigravity hub…")
+        status("Starting Antigravity bridge…")
         val deadline = SystemClock.elapsedRealtime() + START_WAIT_MS
         try {
             while (SystemClock.elapsedRealtime() < deadline) {
                 Thread.sleep(500)
-                h = ServerHealth.checkHub(origin)
-                if (h == ServerHealth.State.OK) return true
+                if (client.isHubUp()) return true
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

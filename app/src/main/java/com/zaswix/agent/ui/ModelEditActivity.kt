@@ -1,7 +1,5 @@
 package com.zaswix.agent.ui
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import androidx.core.widget.doAfterTextChanged
@@ -122,7 +120,6 @@ class ModelEditActivity : AppCompatActivity() {
             val client = AntigravityClient(url)
             val up = client.isHubUp()
             val auth = if (up) runCatching { client.authStatus() }.getOrNull() else null
-            val display = if (auth?.hasValidAuth == true) runCatching { client.userDisplayName() }.getOrDefault("") else ""
             runOnUiThread {
                 if (isFinishing || isDestroyed || preset.kind != ApiKind.ANTIGRAVITY) return@runOnUiThread
                 when {
@@ -130,20 +127,21 @@ class ModelEditActivity : AppCompatActivity() {
                         ui.agyStatus.setTextColor(color(R.color.danger))
                         ui.agyStatus.setText(R.string.agy_status_hub_stopped)
                         ui.agySetupButton.visibility = View.VISIBLE
-                        ui.agySignInButton.isEnabled = false
+                        ui.agySignInButton.visibility = View.VISIBLE
+                        ui.agySignInButton.isEnabled = true
                         ui.agySignOutButton.visibility = View.GONE
                     }
                     auth?.hasValidAuth == true -> {
                         ui.agyStatus.setTextColor(color(R.color.ok))
-                        ui.agyStatus.text = if (display.isNotBlank()) getString(R.string.agy_status_signed_in, display)
-                        else getString(R.string.agy_status_signed_in_generic)
+                        ui.agyStatus.setText(R.string.agy_status_signed_in_generic)
                         ui.agySetupButton.visibility = View.GONE
                         ui.agySignInButton.visibility = View.GONE
                         ui.agySignOutButton.visibility = View.VISIBLE
+                        if (existing == null) ui.primarySwitch.isChecked = true
                     }
                     else -> {
                         ui.agyStatus.setTextColor(color(R.color.text_dim))
-                        ui.agyStatus.setText(R.string.agy_status_signed_out)
+                        ui.agyStatus.text = auth?.uiMessage?.takeIf { it.isNotBlank() } ?: getString(R.string.agy_status_signed_out)
                         ui.agySetupButton.visibility = View.GONE
                         ui.agySignInButton.visibility = View.VISIBLE
                         ui.agySignInButton.isEnabled = true
@@ -155,72 +153,27 @@ class ModelEditActivity : AppCompatActivity() {
     }
 
     private fun setupAntigravity() {
-        val url = agyBaseUrl()
         val manager = LocalServerManager(this, settings)
-        ui.agySetupButton.isEnabled = false
-        ui.agyStatus.setTextColor(color(R.color.text_dim))
-        ui.agyStatus.setText(R.string.agy_status_checking)
-        Thread {
-            val started = manager.requestStartScript(LocalServerManager.ANTIGRAVITY_SCRIPT_PATH, requireAutoStart = false)
-            if (started == LocalServerManager.StartResult.NO_TERMUX || started == LocalServerManager.StartResult.NO_PERMISSION) {
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) return@runOnUiThread
-                    ui.agySetupButton.isEnabled = true
-                    ui.agyStatus.setTextColor(color(R.color.danger))
-                    ui.agyStatus.setText(R.string.agy_termux_missing)
-                }
-                return@Thread
-            }
-            val client = AntigravityClient(url)
-            var up = false
-            val deadline = System.currentTimeMillis() + 4_000L
-            while (System.currentTimeMillis() < deadline) {
-                if (client.isHubUp()) { up = true; break }
-                try { Thread.sleep(400) } catch (_: InterruptedException) { break }
-            }
-            val installResult = if (!up) manager.requestInstallAntigravity() else null
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                ui.agySetupButton.isEnabled = true
-                if (up) {
-                    refreshAntigravityStatus()
-                } else {
-                    ui.agyStatus.setTextColor(
-                        color(if (installResult == LocalServerManager.StartResult.SENT) R.color.ok else R.color.danger),
-                    )
-                    ui.agyStatus.setText(
-                        if (installResult == LocalServerManager.StartResult.SENT) R.string.agy_termux_started
-                        else R.string.agy_termux_missing,
-                    )
-                }
-            }
-        }.start()
+        val result = manager.requestInstallAntigravity()
+        ui.agyStatus.setTextColor(
+            color(if (result == LocalServerManager.StartResult.SENT) R.color.ok else R.color.danger),
+        )
+        ui.agyStatus.setText(
+            if (result == LocalServerManager.StartResult.SENT) R.string.agy_termux_started
+            else R.string.agy_termux_missing,
+        )
     }
 
     private fun signInAntigravity() {
-        val url = agyBaseUrl()
-        if (!Endpoints.allowed(ApiKind.ANTIGRAVITY, url)) return
-        ui.agySignInButton.isEnabled = false
-        ui.agyStatus.setTextColor(color(R.color.text_dim))
-        ui.agyStatus.setText(R.string.agy_signing_in)
-        Thread {
-            val client = AntigravityClient(url)
-            val result = runCatching { client.login() }
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                ui.agySignInButton.isEnabled = true
-                result.onSuccess { auth ->
-                    auth.verificationUrl?.takeIf { it.startsWith("https://") }?.let { oauthUrl ->
-                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(oauthUrl))) }
-                    }
-                    if (auth.hasValidAuth && existing == null) ui.primarySwitch.isChecked = true
-                    refreshAntigravityStatus()
-                }.onFailure {
-                    ui.agyStatus.setTextColor(color(R.color.danger))
-                    ui.agyStatus.text = "✗ ${it.message?.take(200) ?: it.javaClass.simpleName}"
-                }
-            }
-        }.start()
+        val manager = LocalServerManager(this, settings)
+        val result = manager.requestLoginAntigravity()
+        ui.agyStatus.setTextColor(
+            color(if (result == LocalServerManager.StartResult.SENT) R.color.text_dim else R.color.danger),
+        )
+        ui.agyStatus.setText(
+            if (result == LocalServerManager.StartResult.SENT) R.string.agy_signing_in
+            else R.string.agy_termux_missing,
+        )
     }
 
     private fun signOutAntigravity() {

@@ -1,45 +1,45 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# Starts the official Antigravity CLI (agy) in loopback hub mode inside Termux.
-# Idempotent: exits 0 immediately when localhost:1235 already answers.
+# Starts the loopback agy-bridge.py server on 127.0.0.1:1235.
+# Idempotent: exits 0 when agy-bridge already responds on /health.
 set -u
 
 PORT="${AGY_HUB_PORT:-1235}"
-DATA_DIR="${AGY_DATA_DIR:-antigravity-cli}"
-LOG_DIR="$HOME/.jarvis"
-LOG_FILE="$LOG_DIR/antigravity.log"
-PID_FILE="$LOG_DIR/antigravity.pid"
+JARVIS_DIR="$HOME/.jarvis"
+BRIDGE="$JARVIS_DIR/agy-bridge.py"
+LOG_FILE="$JARVIS_DIR/antigravity.log"
+PID_FILE="$JARVIS_DIR/antigravity.pid"
 
-mkdir -p "$LOG_DIR"
-chmod 700 "$LOG_DIR" 2>/dev/null || true
+mkdir -p "$JARVIS_DIR"
+chmod 700 "$JARVIS_DIR" 2>/dev/null || true
 
-# Already running?
+# Already running agy-bridge?
 if command -v curl >/dev/null 2>&1; then
-  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 1 "http://127.0.0.1:${PORT}/" 2>/dev/null || true)"
-  if [ "$code" != "" ] && [ "$code" != "000" ]; then
-    exit 0
-  fi
+  body="$(curl -s --max-time 1 "http://127.0.0.1:${PORT}/health" 2>/dev/null || true)"
+  case "$body" in
+    *'"agy-bridge"'*) exit 0 ;;
+  esac
 fi
 
-# Locate agy binary.
-AGY_BIN=""
-for candidate in "$HOME/.local/bin/agy" "$HOME/.gemini/bin/agy" "$(command -v agy 2>/dev/null || true)"; do
-  if [ -n "$candidate" ] && [ -x "$candidate" ]; then
-    AGY_BIN="$candidate"
-    break
-  fi
-done
-
-if [ -z "$AGY_BIN" ]; then
-  echo "agy is not installed. Run install-antigravity.sh first." >&2
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "python3 is missing. Run install-antigravity.sh first." >&2
   exit 127
 fi
 
-# Keep log and session files private to Termux user.
+if [ ! -f "$BRIDGE" ]; then
+  echo "agy-bridge.py is missing at $BRIDGE." >&2
+  exit 127
+fi
+
+# Stop any legacy `agy --hub` still holding the port.
+pkill -f "agy --hub" 2>/dev/null || true
+pkill -f "agy-bridge.py" 2>/dev/null || true
+sleep 1
+
 umask 077
 : > "$LOG_FILE"
 chmod 600 "$LOG_FILE" 2>/dev/null || true
 
-nohup "$AGY_BIN" --hub --hub-port="$PORT" --app_data_dir="$DATA_DIR" >>"$LOG_FILE" 2>&1 < /dev/null &
+AGY_HUB_PORT="$PORT" nohup python3 "$BRIDGE" >>"$LOG_FILE" 2>&1 < /dev/null &
 echo "$!" > "$PID_FILE"
 chmod 600 "$PID_FILE" 2>/dev/null || true
 exit 0
