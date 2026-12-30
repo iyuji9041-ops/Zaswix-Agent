@@ -121,9 +121,26 @@ object LiveCallManager {
         }
         main.postDelayed(setupWatchdog, 20_000L)
 
-        val wsClient = GeminiLiveClient(
+        val toolExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "zaswix-live-tools").apply { isDaemon = true }
+        }
+        var lastAutoFrameMs = 0L
+        lateinit var wsClient: GeminiLiveClient
+        val dispatcher = LiveToolsDispatcher(
+            context = app,
+            onPushImage = { jpeg ->
+                if (active.get()) wsClient.sendImageFrame(jpeg)
+            },
+            onStep = { step ->
+                if (active.get()) publish(snapshot.copy(caption = step))
+            },
+            canAct = { active.get() },
+        )
+
+        wsClient = GeminiLiveClient(
             apiKey = key,
             voiceName = voice,
+            toolsPayload = LiveToolsDispatcher.buildToolsPayload(),
             listener = object : GeminiLiveClient.Listener {
                 override fun onAttempting(model: String) {
                     if (!active.get()) return
@@ -148,11 +165,47 @@ object LiveCallManager {
                 override fun onUserTranscript(text: String) {
                     if (!active.get()) return
                     publish(snapshot.copy(caption = "You: $text"))
+                    val now = System.currentTimeMillis()
+                    if (LiveToolsDispatcher.isScreenQuery(text) && now - lastAutoFrameMs > 2000L) {
+                        lastAutoFrameMs = now
+                        runCatching {
+                            toolExecutor.execute {
+                                val a11y = com.zaswix.agent.accessibility.JarvisAccessibilityService.instance ?: return@execute
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && settings.allowScreenshots) {
+                                    runCatching {
+                                        val (jpeg, _) = a11y.screenshot(maxWidth = 640)
+                                        if (active.get()) wsClient.sendImageFrame(jpeg)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 override fun onModelTranscript(text: String) {
                     if (!active.get()) return
                     publish(snapshot.copy(caption = text))
+                }
+
+                override fun onToolCall(calls: List<GeminiLiveClient.ToolCall>) {
+                    if (!active.get()) return
+                    runCatching {
+                        toolExecutor.execute {
+                            val responses = org.json.JSONArray()
+                            for (call in calls) {
+                                if (!active.get()) return@execute
+                                Log.i(TAG, "Live tool call: ${call.name}(${call.args})")
+                                val output = dispatcher.execute(call.name, call.args)
+                                responses.put(
+                                    org.json.JSONObject()
+                                        .put("id", call.id)
+                                        .put("name", call.name)
+                                        .put("response", org.json.JSONObject().put("result", output)),
+                                )
+                            }
+                            if (active.get()) wsClient.sendToolResponses(responses)
+                        }
+                    }
                 }
 
                 override fun onInterrupted() {
@@ -177,6 +230,7 @@ object LiveCallManager {
 
                 override fun onClosed() {
                     main.removeCallbacks(setupWatchdog)
+                    toolExecutor.shutdownNow()
                     if (active.get()) stop(keepError = snapshot.state == State.ERROR)
                 }
             },

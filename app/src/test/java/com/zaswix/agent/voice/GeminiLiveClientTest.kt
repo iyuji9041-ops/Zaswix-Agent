@@ -96,6 +96,7 @@ class GeminiLiveClientTest {
         val audioGot = java.util.concurrent.CountDownLatch(1)
         var capturedKey: String? = null
         val realB64 = Base64.encodeToString(byteArrayOf(5, 6, 7, 8, 9, 10), Base64.NO_WRAP)
+        val httpClient = okhttp3.OkHttpClient()
         server.enqueue(
             okhttp3.mockwebserver.MockResponse().withWebSocketUpgrade(
                 object : okhttp3.WebSocketListener() {
@@ -107,6 +108,7 @@ class GeminiLiveClientTest {
                         // Google sends setupComplete and modelTurn as BINARY UTF-8 WebSocket frames!
                         webSocket.send(okio.ByteString.of(*"""{"setupComplete":{}}""".toByteArray(Charsets.UTF_8)))
                         webSocket.send(okio.ByteString.of(*"""{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"data":"$realB64"}}]}}}""".toByteArray(Charsets.UTF_8)))
+                        webSocket.close(1000, "done")
                     }
                 },
             ),
@@ -115,7 +117,7 @@ class GeminiLiveClientTest {
         try {
             val client = GeminiLiveClient(
                 apiKey = "secret-key",
-                http = okhttp3.OkHttpClient(),
+                http = httpClient,
                 wsEndpoint = server.url("/ws").toString().replaceFirst("http://", "ws://"),
                 listener = object : GeminiLiveClient.Listener {
                     override fun onConnected(model: String) { connected.countDown() }
@@ -128,7 +130,9 @@ class GeminiLiveClientTest {
             assertEquals("secret-key", capturedKey)
             client.close()
         } finally {
-            server.shutdown()
+            httpClient.dispatcher.executorService.shutdownNow()
+            httpClient.connectionPool.evictAll()
+            runCatching { server.shutdown() }
         }
     }
 }

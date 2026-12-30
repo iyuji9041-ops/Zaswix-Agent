@@ -26,13 +26,17 @@ class GeminiLiveClient(
     private val http: OkHttpClient = defaultClient(),
     private val listener: Listener,
     private val wsEndpoint: String = WS_ENDPOINT,
+    private val toolsPayload: JSONArray? = null,
 ) {
+    data class ToolCall(val id: String, val name: String, val args: JSONObject)
+
     interface Listener {
         fun onAttempting(model: String) {}
         fun onConnected(model: String) {}
         fun onAudioChunk(pcm24k: ByteArray) {}
         fun onUserTranscript(text: String) {}
         fun onModelTranscript(text: String) {}
+        fun onToolCall(calls: List<ToolCall>) {}
         fun onInterrupted() {}
         fun onTurnComplete() {}
         fun onError(message: String, code: Int? = null) {}
@@ -77,7 +81,7 @@ class GeminiLiveClient(
                     return
                 }
                 // Wait for {"setupComplete": {}} (often sent as a BINARY UTF-8 frame!) before streaming mic audio.
-                webSocket.send(buildSetupJson(activeModel, voiceName, systemPrompt).toString())
+                webSocket.send(buildSetupJson(activeModel, voiceName, systemPrompt, toolsPayload = toolsPayload).toString())
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -170,6 +174,34 @@ class GeminiLiveClient(
         socket.send(msg.toString())
     }
 
+    /** Push a live JPEG screen frame so Gemini Live can visually inspect the phone screen. */
+    fun sendImageFrame(jpegBytes: ByteArray) {
+        val socket = ws ?: return
+        if (closedByUser.get() || !setupReady.get() || jpegBytes.isEmpty()) return
+        val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
+        val msg = JSONObject().put(
+            "realtimeInput",
+            JSONObject().put(
+                "video",
+                JSONObject()
+                    .put("mimeType", "image/jpeg")
+                    .put("data", b64),
+            ),
+        )
+        socket.send(msg.toString())
+    }
+
+    /** Send function-calling tool responses back to Gemini Live. */
+    fun sendToolResponses(responses: JSONArray) {
+        val socket = ws ?: return
+        if (closedByUser.get() || !setupReady.get() || responses.length() == 0) return
+        val msg = JSONObject().put(
+            "toolResponse",
+            JSONObject().put("functionResponses", responses),
+        )
+        socket.send(msg.toString())
+    }
+
     fun close() {
         closedByUser.set(true)
         setupReady.set(false)
@@ -191,6 +223,19 @@ class GeminiLiveClient(
             val msg = err.optString("message").ifBlank { err.toString().take(160) }
             listener.onError("Gemini Live error: $msg", err.optInt("code").takeIf { it > 0 })
             return
+        }
+        root.optJSONObject("toolCall")?.optJSONArray("functionCalls")?.let { fnCalls ->
+            val parsed = (0 until fnCalls.length()).mapNotNull { i ->
+                val obj = fnCalls.optJSONObject(i) ?: return@mapNotNull null
+                val name = obj.optString("name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val id = obj.optString("id").ifBlank { "call_$i" }
+                val args = obj.optJSONObject("args") ?: JSONObject()
+                ToolCall(id, name, args)
+            }
+            if (parsed.isNotEmpty()) {
+                listener.onToolCall(parsed)
+                return
+            }
         }
         val sc = root.optJSONObject("serverContent") ?: return
         if (sc.optBoolean("interrupted", false)) {
@@ -227,9 +272,13 @@ class GeminiLiveClient(
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
         const val DEFAULT_PROMPT =
-            "You are Zaswix, a fast, warm, natural Android voice assistant. " +
+            "You are Zaswix, a fast, warm, natural Android voice assistant with full screen vision and phone control tools. " +
                 "Reply naturally in the user's language (English, Hinglish, or Hindi) in 1 to 3 short spoken sentences. " +
-                "Never read markdown, URLs, or code aloud."
+                "Never read markdown, URLs, or code aloud. " +
+                "When the user asks to open an app, tap something, scroll, type, press back/home, or asks what is on their screen, " +
+                "ALWAYS call the matching tool immediately (call look_at_screen first before describing the screen or tapping an element_id). " +
+                "Never claim you opened an app or tapped a button unless the tool actually returned success. " +
+                "If a tool says Zaswix phone control (Accessibility) is OFF, politely ask the user to enable it in Settings."
 
         internal fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
@@ -249,6 +298,7 @@ class GeminiLiveClient(
             voiceName: String,
             systemPrompt: String,
             includeThinkingConfig: Boolean = false,
+            toolsPayload: JSONArray? = null,
         ): JSONObject {
             val cleanModel = model.removePrefix("models/").trim().ifBlank { "gemini-3.8-live" }
             val cleanVoice = voiceName.trim().ifBlank { "Charon" }
@@ -279,6 +329,9 @@ class GeminiLiveClient(
                         JSONArray().put(JSONObject().put("text", systemPrompt)),
                     ),
                 )
+            if (toolsPayload != null && toolsPayload.length() > 0) {
+                setup.put("tools", toolsPayload)
+            }
             return JSONObject().put("setup", setup)
         }
     }
