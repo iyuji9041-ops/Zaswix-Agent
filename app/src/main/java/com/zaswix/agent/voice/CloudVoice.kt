@@ -115,7 +115,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
                         ) {
                             // REST TTS models only accept the 30 Studio voices (not Live-only voices like Fola).
                             retryVoice = "Charon"
-                        } else if (config.id == "gemini" && (response.code == 429 || response.code == 404) && triedModels.size < 2) {
+                        } else if (config.id == "gemini" && (response.code == 429 || response.code == 404) && triedModels.size < 3) {
                             if (response.code == 429) {
                                 val limit = GeminiModels.parseLimit(body, response.header("Retry-After"))
                                 GeminiModels.markLimited(config.apiKey, config.model, limit.retryAfterMs ?: 60_000L)
@@ -130,6 +130,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
                         val (pcm, clipRate) = geminiAudio(response.body?.string().orEmpty())
                         if (pcm.isEmpty()) "${name(config)} returned no audio."
                         else {
+                            GeminiModels.rememberWorkingSpeech(config.apiKey, config.model)
                             if (!waitingForAudio.compareAndSet(true, false) || !AudioOut.isCurrent(ticket)) return@execute
                             play(pcm.inputStream(), clipRate ?: rate, ticket, c)
                             null

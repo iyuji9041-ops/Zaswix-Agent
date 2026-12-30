@@ -244,6 +244,27 @@ object ProviderModels {
         )
     }
 
+    /** Pins a model that just responded successfully so future requests keep using it. */
+    fun rememberWorking(config: ProviderConfig, model: String) {
+        if (GeminiModels.isGemini(config)) {
+            GeminiModels.rememberWorking(config, model)
+            return
+        }
+        val clean = model.removePrefix("models/").trim()
+        if (clean.isNotEmpty() && !isAuto(clean)) {
+            cache[scopeKey(config.preset.id, config.baseUrl, config.apiKey)] = clean to SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** Fetches selectable chat model IDs for [config], ranked with recommended models first. */
+    fun listChoices(http: OkHttpClient, config: ProviderConfig): List<String> {
+        if (GeminiModels.isGemini(config)) return GeminiModels.listChatModels(http, config)
+        val raw = fetchModels(http, config).distinct()
+        val best = pick(config.preset.id, raw)
+        val rest = raw.filterNot { it == best }.sorted()
+        return if (best != null) listOf(best) + rest else rest
+    }
+
     private fun fetchModels(http: OkHttpClient, config: ProviderConfig): List<String> {
         val sk = scopeKey(config.preset.id, config.baseUrl, config.apiKey)
         lists[sk]?.let { (ids, at) -> if (SystemClock.elapsedRealtime() - at < CACHE_MS) return ids }

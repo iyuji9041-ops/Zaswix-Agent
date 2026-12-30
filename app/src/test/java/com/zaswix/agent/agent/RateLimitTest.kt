@@ -61,19 +61,19 @@ class RateLimitTest {
         val statuses = mutableListOf<String>()
         val s = session("key-daily").apply { onStatus { statuses += it } }
         val reply = s.send("hi", emptyList()).text
-        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), asked.toList())
-        assertEquals("Hello from gemini-2.5-pro", reply)
+        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-flash-lite"), asked.toList())
+        assertEquals("Hello from gemini-2.5-flash-lite", reply)
         assertTrue(statuses.toString(), statuses.any { "switching" in it })
         // The next request starts on the model that still has requests left, without asking the used-up one again.
         asked.clear()
         session("key-daily").send("hi again", emptyList())
-        assertEquals(listOf("gemini-2.5-pro"), asked.toList())
+        assertEquals(listOf("gemini-2.5-flash-lite"), asked.toList())
     }
 
     @Test
     fun aModelPickedByHandThatRunsOutAlsoFallsBack() {
         refuse = { model, _ -> if (model == "gemini-2.5-flash") MockResponse().setResponseCode(429).setBody(perDay) else null }
-        assertEquals("Hello from gemini-2.5-pro", session("key-pinned", "gemini-2.5-flash").send("hi", emptyList()).text)
+        assertEquals("Hello from gemini-2.5-flash-lite", session("key-pinned", "gemini-2.5-flash").send("hi", emptyList()).text)
     }
 
     @Test
@@ -109,36 +109,36 @@ class RateLimitTest {
     @Test
     fun retired404ModelsAreSkippedAndRememberedAcrossRequests() {
         modelsResponse = """{"models":[
-            {"name":"models/gemini-4-argon","supportedGenerationMethods":["generateContent"]},
-            {"name":"models/gemini-4-carbon","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-4-hydrogen","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent"]},
             {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}
         ]}"""
         refuse = { model, _ ->
-            if (model == "gemini-4-argon") MockResponse().setResponseCode(404).setBody("""{"error":{"code":404,"message":"no longer available"}}""")
+            if (model == "gemini-4-hydrogen") MockResponse().setResponseCode(404).setBody("""{"error":{"code":404,"message":"no longer available"}}""")
             else null
         }
         val reply = session("key-retired").send("hi", emptyList()).text
-        assertEquals(listOf("gemini-4-argon", "gemini-4-carbon"), asked.toList())
-        assertEquals("Hello from gemini-4-carbon", reply)
+        assertEquals(listOf("gemini-4-hydrogen", "gemini-3.8-flash"), asked.toList())
+        assertEquals("Hello from gemini-3.8-flash", reply)
         // Next request immediately skips the retired model without hitting 404 again.
         asked.clear()
-        assertEquals("Hello from gemini-4-carbon", session("key-retired").send("hi again", emptyList()).text)
-        assertEquals(listOf("gemini-4-carbon"), asked.toList())
+        assertEquals("Hello from gemini-3.8-flash", session("key-retired").send("hi again", emptyList()).text)
+        assertEquals(listOf("gemini-3.8-flash"), asked.toList())
     }
 
     @Test
     fun multiple404ModelsKeepSwitchingUntilAWorkingOneResponds() {
         modelsResponse = """{"models":[
-            {"name":"models/gemini-4-argon","supportedGenerationMethods":["generateContent"]},
-            {"name":"models/gemini-4-carbon","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-4-hydrogen","supportedGenerationMethods":["generateContent"]},
+            {"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent"]},
             {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]}
         ]}"""
         refuse = { model, _ ->
-            if (model in setOf("gemini-4-argon", "gemini-4-carbon")) MockResponse().setResponseCode(404).setBody("{}")
+            if (model in setOf("gemini-4-hydrogen", "gemini-3.8-flash")) MockResponse().setResponseCode(404).setBody("{}")
             else null
         }
         val reply = session("key-multi-retired").send("hi", emptyList()).text
-        assertEquals(listOf("gemini-4-argon", "gemini-4-carbon", "gemini-2.5-flash"), asked.toList())
+        assertEquals(listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-flash"), asked.toList())
         assertEquals("Hello from gemini-2.5-flash", reply)
     }
 }

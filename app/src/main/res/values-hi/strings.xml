@@ -308,4 +308,9 @@
     <string name="bg_screen_guide_body">Zaswix दो सुविधाजनक मोड सपोर्ट करता है:\n\n• फ़्लोटिंग लाइव टास्क विंडो (Overlay अनुमति से तुरंत काम करता है): आपके ऐप्स के ऊपर लाइव टास्क स्टेप्स और कंट्रोल दिखाता है।\n• छुपा हुआ वर्चुअल डिस्प्ले (Android 12+, 14+ पर सर्वश्रेष्ठ): लक्ष्य ऐप्स को ऑफ़-स्क्रीन चलाता है ताकि आपकी मुख्य स्क्रीन खाली रहे। इसके लिए Developer Options में एक बार Wireless Debugging पेयर करना होगा (रूट की ज़रूरत नहीं)।</string>
     <string name="antigravity_fast_mode">तेज़ Antigravity मोड (कम thinking effort)</string>
     <string name="gemini_voice_always_on">Key सेट होने पर जवाब हमेशा Gemini आवाज़ में बोलें</string>
+    <string name="pick_model_button">मॉडल चुनें</string>
+    <string name="loading_models">मॉडल लोड हो रहे हैं…</string>
+    <string name="pick_model_title">मॉडल चुनें</string>
+    <string name="pick_model_empty">कोई मॉडल नहीं मिला। auto रहने दें या हाथ से लिखें।</string>
+    <string name="pick_model_fallback_hint">लाइव लिस्ट नहीं मिली; सुझाए गए फ़्री-टियर मॉडल दिखाए जा रहे हैं।</string>
 </resources>

@@ -48,6 +48,7 @@ class ModelEditActivity : AppCompatActivity() {
         ui.agySignInButton.setOnClickListener { signInAntigravity() }
         ui.agyCancelButton.setOnClickListener { cancelAntigravityAction() }
         ui.agyPickModelButton.setOnClickListener { pickAntigravityModel() }
+        ui.pickModelButton.setOnClickListener { pickProviderModel() }
         ui.agyUsageButton.setOnClickListener { checkAntigravityUsage() }
         ui.agySignOutButton.setOnClickListener { signOutAntigravity() }
 
@@ -117,6 +118,7 @@ class ModelEditActivity : AppCompatActivity() {
         ui.apiKeyLayout.hint = getString(if (p.needsKey) R.string.api_key else R.string.api_key_optional)
         ui.effortSection.visibility = if (p.kind == ApiKind.ANTHROPIC || agySelected) View.VISIBLE else View.GONE
         ui.antigravityPanel.visibility = if (agySelected) View.VISIBLE else View.GONE
+        ui.pickModelButton.visibility = if (agySelected) View.GONE else View.VISIBLE
         ui.providerHint.text = HINTS[p.id]?.let(::getString).orEmpty()
         if (agySelected) refreshAntigravityStatus()
     }
@@ -247,6 +249,79 @@ class ModelEditActivity : AppCompatActivity() {
                     ui.agyUsageText.visibility = View.VISIBLE
                     ui.agyUsageText.text = err.message ?: "Could not load models."
                 }
+            }
+        }.start()
+    }
+
+    private fun pickProviderModel() {
+        val url = if (preset.needsKey) preset.defaultBaseUrl else ui.baseUrl.text.toString().trim().ifBlank { preset.defaultBaseUrl }
+        if (!Endpoints.allowed(preset.kind, url)) {
+            ui.baseUrlLayout.error = "Use an HTTPS address with a trusted certificate."
+            return
+        }
+        ui.baseUrlLayout.error = null
+        val key = if (preset.needsKey || preset.id == "custom") ui.apiKey.text.toString().trim() else ""
+        if (preset.needsKey && key.isBlank()) {
+            ui.apiKeyLayout.error = getString(R.string.paste_api_key)
+            return
+        }
+        ui.apiKeyLayout.error = null
+
+        val activePreset = preset
+        val config = com.zaswix.agent.ProviderConfig(activePreset, url, key, ui.model.text.toString().trim(), "")
+        ui.pickModelButton.isEnabled = false
+        ui.pickModelButton.setText(R.string.loading_models)
+        Thread {
+            val result = runCatching {
+                com.zaswix.agent.ai.ProviderModels.listChoices(okhttp3.OkHttpClient(), config)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                ui.pickModelButton.isEnabled = true
+                ui.pickModelButton.setText(R.string.pick_model_button)
+                var usedFallback = false
+                val models = result.getOrElse {
+                    if (activePreset.id == "gemini") {
+                        usedFallback = true
+                        com.zaswix.agent.ai.GeminiModels.CHAT_PREFERRED_ORDER
+                    } else {
+                        android.widget.Toast.makeText(
+                            this,
+                            it.message ?: getString(R.string.pick_model_empty),
+                            android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                        return@runOnUiThread
+                    }
+                }
+                if (models.isEmpty()) {
+                    if (activePreset.id == "gemini") {
+                        usedFallback = true
+                    } else {
+                        android.widget.Toast.makeText(this, R.string.pick_model_empty, android.widget.Toast.LENGTH_SHORT).show()
+                        return@runOnUiThread
+                    }
+                }
+                val finalModels = if (models.isEmpty()) com.zaswix.agent.ai.GeminiModels.CHAT_PREFERRED_ORDER else models
+                if (usedFallback) {
+                    android.widget.Toast.makeText(this, R.string.pick_model_fallback_hint, android.widget.Toast.LENGTH_SHORT).show()
+                }
+                val values = listOf("auto") + finalModels
+                val labels = buildList {
+                    add("auto (recommended)")
+                    finalModels.forEachIndexed { idx, id ->
+                        add(if (idx == 0 && activePreset.id == "gemini") "$id (free-tier recommended)" else id)
+                    }
+                }.toTypedArray()
+                val currentModel = ui.model.text.toString().trim().ifBlank { "auto" }
+                val selected = values.indexOf(currentModel).takeIf { it >= 0 } ?: 0
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.pick_model_title)
+                    .setSingleChoiceItems(labels, selected) { dialog, index ->
+                        ui.model.setText(values[index])
+                        dialog.dismiss()
+                    }
+                    .setNegativeButton(R.string.cancel, null)
+                    .show()
             }
         }.start()
     }

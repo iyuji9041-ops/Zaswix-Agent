@@ -43,9 +43,9 @@ class FailoverBehaviorTest {
             if (req.method == "GET") {
                 MockResponse().setBody(
                     """{"models":[
-                        {"name":"models/gemini-3.5-flash","supportedGenerationMethods":["generateContent"]},
-                        {"name":"models/gemini-3.5-pro","supportedGenerationMethods":["generateContent"]},
-                        {"name":"models/gemini-3.0-flash","supportedGenerationMethods":["generateContent"]},
+                        {"name":"models/gemini-4-hydrogen","supportedGenerationMethods":["generateContent"]},
+                        {"name":"models/gemini-3.8-flash","supportedGenerationMethods":["generateContent"]},
+                        {"name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent"]},
                         {"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},
                         {"name":"models/gemini-2.5-flash-lite","supportedGenerationMethods":["generateContent"]}
                     ]}"""

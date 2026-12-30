@@ -35,9 +35,17 @@ class GeminiVoiceTest {
     }
 
     @Test
-    fun theNewestStableSpeechModelIsPicked() {
-        val ids = listOf("models/gemini-2.5-flash", "models/gemini-2.5-flash-preview-tts", "models/gemini-2.5-pro-preview-tts", "models/gemini-3-flash-tts")
-        assertEquals("gemini-3-flash-tts", GeminiModels.pickSpeech(ids))
-        assertEquals("gemini-2.5-flash-preview-tts", GeminiModels.pickSpeech(ids.dropLast(1)))
+    fun preferredFreeTierSpeechModelsWin() {
+        val ids = listOf(
+            "models/gemini-2.5-flash",
+            "models/gemini-2.5-flash-preview-tts",
+            "models/gemini-2.5-pro-preview-tts",
+            "models/gemini-3.8-flash-tts",
+            "models/gemini-3.8-flash-lite-tts",
+        )
+        assertEquals("gemini-3.8-flash-lite-tts", GeminiModels.pickSpeech(ids))
+        assertEquals("gemini-3.8-flash-tts", GeminiModels.pickSpeech(ids.dropLast(1)))
+        assertEquals("gemini-2.5-flash-preview-tts", GeminiModels.pickSpeech(ids.dropLast(2)))
+        assertEquals("gemini-3-flash-tts", GeminiModels.pickSpeech(listOf("models/gemini-2.5-pro-preview-tts", "models/gemini-3-flash-tts")))
     }
 }

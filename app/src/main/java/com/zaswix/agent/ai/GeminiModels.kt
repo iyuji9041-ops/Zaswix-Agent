@@ -29,21 +29,41 @@ object GeminiModels {
         "moderation",
     )
 
+    /** Free-tier-friendly Gemini chat models in priority order (avoids heavy/limit:0 preview models). */
+    val CHAT_PREFERRED_ORDER: List<String> = listOf(
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+    )
+
+    private fun preferredChatRank(id: String): Int =
+        CHAT_PREFERRED_ORDER.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it }
+
+    private fun chatComparator(): Comparator<String> =
+        compareBy<String> { preferredChatRank(it) }
+            .thenBy { if ("preview" in it || "latest" in it) 1 else 0 }
+            .thenByDescending { version(it) }
+            .thenBy { tier(it) }
+            .thenBy { it.length }
+
     /**
-     * The best general model among [ids] ("gemini-2.5-flash" or "models/gemini-2.5-flash"): stable before preview, then
-     * the newest version, then Flash (quick enough for a voice assistant) before Pro before Flash-Lite. Null if none fit.
+     * All chat-capable Gemini models among [ids], ranked free-tier-first ([CHAT_PREFERRED_ORDER]), then stable
+     * before preview, newest version, and Flash before Pro before Flash-Lite.
      */
-    fun pick(ids: List<String>): String? = ids
+    fun rankChat(ids: List<String>): List<String> = ids
         .map { it.removePrefix("models/").trim() }
         .filter { id -> id.startsWith("gemini-") && NOT_FOR_CHAT.none { it in id } }
         .distinct()
-        .sortedWith(
-            compareBy<String> { if ("preview" in it || "latest" in it) 1 else 0 }
-                .thenByDescending { version(it) }
-                .thenBy { tier(it) }
-                .thenBy { it.length },
-        )
-        .firstOrNull()
+        .sortedWith(chatComparator())
+
+    /**
+     * The best general model among [ids] ("gemini-2.5-flash" or "models/gemini-2.5-flash"): prefers free-tier-capable
+     * models in [CHAT_PREFERRED_ORDER], then stable before preview, newest version, and Flash before Pro. Null if none fit.
+     */
+    fun pick(ids: List<String>): String? = rankChat(ids).firstOrNull()
 
     private fun version(id: String): Double =
         Regex("""^gemini-(\d+(?:\.\d+)?)""").find(id)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
@@ -66,6 +86,22 @@ object GeminiModels {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
+
+    /** Pins a chat model that just succeeded for [config]'s key so future turns reuse it instead of rotating. */
+    fun rememberWorking(config: ProviderConfig, model: String) {
+        val clean = model.removePrefix("models/").trim()
+        if (clean.isNotEmpty() && !isAuto(clean)) {
+            cache[keyId(config.apiKey)] = clean to SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** Pins a speech model that just succeeded for [apiKey]. */
+    fun rememberWorkingSpeech(apiKey: String, model: String) {
+        val clean = model.removePrefix("models/").trim()
+        if (clean.isNotEmpty() && !isAuto(clean)) {
+            cache["tts:" + keyId(apiKey)] = clean to SystemClock.elapsedRealtime()
+        }
+    }
 
     /** The speech model already picked for [apiKey], if it was picked recently. */
     fun cachedSpeech(apiKey: String): String? =
@@ -91,6 +127,10 @@ object GeminiModels {
         cache[cacheKey] = model to SystemClock.elapsedRealtime()
         return model
     }
+
+    /** Ranked list of chat-capable Gemini models available for [config]'s API key (for the model picker UI). */
+    fun listChatModels(http: OkHttpClient, config: ProviderConfig): List<String> =
+        rankChat(chatModels(http, config))
 
     /** The models [config]'s key can generate content with, fetched once every few hours. */
     private fun chatModels(http: OkHttpClient, config: ProviderConfig): List<String> {
@@ -243,16 +283,28 @@ object GeminiModels {
         limited[modelKey(apiKey, model)] = SystemClock.elapsedRealtime() + forMs
     }
 
+    /** Free-tier-friendly Gemini TTS models in priority order (matches fast low-quota-cost order). */
+    val TTS_PREFERRED_ORDER: List<String> = listOf(
+        "gemini-3.8-flash-lite-tts",
+        "gemini-3.8-flash-tts",
+        "gemini-3.1-flash-tts-preview",
+        "gemini-2.5-flash-preview-tts",
+    )
+
+    private fun preferredTtsRank(id: String): Int =
+        TTS_PREFERRED_ORDER.indexOf(id).let { if (it < 0) Int.MAX_VALUE else it }
+
     /**
-     * The best speech model among [ids] ("gemini-2.5-flash-preview-tts"): stable before preview, the newest version, then
-     * Flash (quicker to start talking) before Pro.
+     * The best speech model among [ids] ("gemini-2.5-flash-preview-tts"): prefers [TTS_PREFERRED_ORDER],
+     * then stable before preview, newest version, and Flash (quicker to start talking) before Pro.
      */
     fun pickSpeech(ids: List<String>): String? = ids
         .map { it.removePrefix("models/").trim() }
         .filter { it.startsWith("gemini-") && "tts" in it }
         .distinct()
         .sortedWith(
-            compareBy<String> { if ("preview" in it) 1 else 0 }
+            compareBy<String> { preferredTtsRank(it) }
+                .thenBy { if ("preview" in it) 1 else 0 }
                 .thenByDescending { version(it) }
                 .thenBy { tier(it) },
         )

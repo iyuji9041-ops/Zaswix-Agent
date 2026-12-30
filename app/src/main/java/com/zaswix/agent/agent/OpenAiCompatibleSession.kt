@@ -329,6 +329,9 @@ class OpenAiCompatibleSession(
                     else "${config.preset.label} is getting too many requests from your key right now. Give it a minute and try again.",
                 )
             }
+            if (autoDiscover && response.isSuccessful) {
+                com.zaswix.agent.ai.ProviderModels.rememberWorking(config, model)
+            }
             return response
         }
     }
