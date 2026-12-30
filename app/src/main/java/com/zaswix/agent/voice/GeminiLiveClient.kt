@@ -14,8 +14,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Pure-protocol client for Gemini Live `BidiGenerateContent` WebSocket (`v1beta`).
- * Default model: `gemini-live-1` (70+ languages incl. Hindi/Hinglish, prebuilt human voices, default `Fola`).
- * Uses UPPERCASE `thinkingLevel` ("MINIMAL") per `BidiGenerateContent` requirements.
+ * - Waits for server `{"setupComplete": {}}` before streaming microphone audio.
+ * - Omits `thinkingConfig` by default so models that don't support thinking never close with WS 1007.
+ * - Surfaces exact HTTP/WS close errors instead of closing silently.
+ * - Auto-rotates models on 429/404/1007/1008/1013 and falls back voice -> Puck -> omitted speechConfig.
  */
 class GeminiLiveClient(
     private val apiKey: String,
@@ -38,19 +40,22 @@ class GeminiLiveClient(
     @Volatile private var ws: WebSocket? = null
     @Volatile private var activeModel: String = "gemini-live-1"
     private val closedByUser = AtomicBoolean(false)
+    private val setupReady = AtomicBoolean(false)
     private val switchingModel = AtomicBoolean(false)
     private val triedModels = mutableSetOf<String>()
     private val sawNonZeroAudio = AtomicBoolean(false)
 
     val model: String get() = activeModel
-    val isConnected: Boolean get() = ws != null && !closedByUser.get()
+    val isConnected: Boolean get() = ws != null && !closedByUser.get() && setupReady.get()
 
     fun connect(candidates: List<String>? = null) {
         closedByUser.set(false)
+        setupReady.set(false)
         sawNonZeroAudio.set(false)
         val queue = candidates ?: GeminiModels.liveCandidates(http, BASE_HTTP, apiKey)
         val next = queue.firstOrNull { it !in triedModels } ?: run {
-            listener.onError("All Gemini Live models are currently rate-limited or unavailable.")
+            listener.onError("No available Gemini Live model for this API key.")
+            listener.onClosed()
             return
         }
         triedModels += next
@@ -64,8 +69,8 @@ class GeminiLiveClient(
                     webSocket.close(1000, "cancelled")
                     return
                 }
+                // Wait for {"setupComplete": {}} before streaming mic audio!
                 webSocket.send(buildSetupJson(activeModel, voiceName, systemPrompt).toString())
-                listener.onConnected(activeModel)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -87,13 +92,20 @@ class GeminiLiveClient(
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
-                if (!closedByUser.get() && (code == 1007 || code == 1008 || code == 1013) && !switchingModel.get()) {
-                    if (code == 1013) GeminiModels.markLimited(apiKey, activeModel, 60_000L)
-                    if (tryNextModel(queue)) return
+                if (!closedByUser.get() && !switchingModel.get()) {
+                    if (code == 1007 || code == 1008 || code == 1013 || code == 1011) {
+                        if (code == 1013) GeminiModels.markLimited(apiKey, activeModel, 60_000L)
+                        if (tryNextModel(queue)) return
+                    }
+                    if (code != 1000) {
+                        val detail = reason.ifBlank { "connection closed" }
+                        listener.onError("Gemini Live ($activeModel) closed ($code): $detail", code)
+                    }
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                setupReady.set(false)
                 if (!switchingModel.get()) listener.onClosed()
             }
         })
@@ -102,15 +114,16 @@ class GeminiLiveClient(
     private fun tryNextModel(queue: List<String>): Boolean {
         val next = queue.firstOrNull { it !in triedModels } ?: return false
         switchingModel.set(true)
+        setupReady.set(false)
         ws?.cancel()
         connect(queue)
         return true
     }
 
-    /** Send a raw 16 kHz 16-bit LE mono PCM microphone chunk. */
+    /** Send a raw 16 kHz 16-bit LE mono PCM microphone chunk (only after setupComplete). */
     fun sendAudioPcm16(pcm: ByteArray, length: Int = pcm.size) {
         val socket = ws ?: return
-        if (closedByUser.get() || length <= 0) return
+        if (closedByUser.get() || !setupReady.get() || length <= 0) return
         val slice = if (length == pcm.size) pcm else pcm.copyOf(length)
         val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
         val msg = JSONObject().put(
@@ -128,7 +141,7 @@ class GeminiLiveClient(
     /** Send a text turn immediately inside the live voice session. */
     fun sendText(text: String) {
         val socket = ws ?: return
-        if (closedByUser.get() || text.isBlank()) return
+        if (closedByUser.get() || !setupReady.get() || text.isBlank()) return
         val msg = JSONObject().put(
             "realtimeInput",
             JSONObject().put("text", text.trim()),
@@ -138,6 +151,7 @@ class GeminiLiveClient(
 
     fun close() {
         closedByUser.set(true)
+        setupReady.set(false)
         val socket = ws
         ws = null
         runCatching { socket?.close(1000, "bye") }
@@ -145,6 +159,18 @@ class GeminiLiveClient(
 
     internal fun handleServerJson(raw: String) {
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
+        if (root.has("setupComplete")) {
+            if (setupReady.compareAndSet(false, true)) {
+                listener.onConnected(activeModel)
+            }
+            return
+        }
+        val err = root.optJSONObject("error")
+        if (err != null) {
+            val msg = err.optString("message").ifBlank { err.toString().take(160) }
+            listener.onError("Gemini Live error: $msg", err.optInt("code").takeIf { it > 0 })
+            return
+        }
         val sc = root.optJSONObject("serverContent") ?: return
         if (sc.optBoolean("interrupted", false)) {
             sawNonZeroAudio.set(false)
@@ -163,7 +189,6 @@ class GeminiLiveClient(
                 val data = inline.optString("data")
                 if (data.isBlank()) continue
                 val pcm = runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull() ?: continue
-                // Skip tiny leading all-zero chunks (<= 4 bytes) per Gemini Live API best practices.
                 if (!sawNonZeroAudio.get() && isTinyLeadingZeroChunk(pcm)) continue
                 sawNonZeroAudio.set(true)
                 listener.onAudioChunk(pcm)
@@ -194,28 +219,36 @@ class GeminiLiveClient(
         internal fun isTinyLeadingZeroChunk(pcm: ByteArray): Boolean =
             pcm.isEmpty() || (pcm.size <= 4 && pcm.all { it == 0.toByte() })
 
-        /** Builds the exact `v1beta` `BidiGenerateContent` setup message with UPPERCASE `thinkingLevel`. */
-        fun buildSetupJson(model: String, voiceName: String, systemPrompt: String): JSONObject {
+        /**
+         * Builds the `v1beta` `BidiGenerateContent` setup message.
+         * Omits `thinkingConfig` by default so models that don't support thinking never reject setup with WS 1007.
+         */
+        fun buildSetupJson(
+            model: String,
+            voiceName: String,
+            systemPrompt: String,
+            includeThinkingConfig: Boolean = false,
+        ): JSONObject {
             val cleanModel = model.removePrefix("models/").trim().ifBlank { "gemini-live-1" }
             val cleanVoice = voiceName.trim().ifBlank { "Fola" }
+            val genConfig = JSONObject()
+                .put("responseModalities", JSONArray().put("AUDIO"))
+                .put(
+                    "speechConfig",
+                    JSONObject().put(
+                        "voiceConfig",
+                        JSONObject().put(
+                            "prebuiltVoiceConfig",
+                            JSONObject().put("voiceName", cleanVoice),
+                        ),
+                    ),
+                )
+            if (includeThinkingConfig) {
+                genConfig.put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL"))
+            }
             val setup = JSONObject()
                 .put("model", "models/$cleanModel")
-                .put(
-                    "generationConfig",
-                    JSONObject()
-                        .put("responseModalities", JSONArray().put("AUDIO"))
-                        .put(
-                            "speechConfig",
-                            JSONObject().put(
-                                "voiceConfig",
-                                JSONObject().put(
-                                    "prebuiltVoiceConfig",
-                                    JSONObject().put("voiceName", cleanVoice),
-                                ),
-                            ),
-                        )
-                        .put("thinkingConfig", JSONObject().put("thinkingLevel", "MINIMAL")),
-                )
+                .put("generationConfig", genConfig)
                 .put("inputAudioTranscription", JSONObject())
                 .put("outputAudioTranscription", JSONObject())
                 .put(

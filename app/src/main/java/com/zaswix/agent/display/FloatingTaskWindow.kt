@@ -61,9 +61,10 @@ object FloatingTaskWindow {
     private fun createView(app: Context) {
         val windowManager = app.getSystemService(WindowManager::class.java) ?: return
         wm = windowManager
+        val themed = android.view.ContextThemeWrapper(app, R.style.Theme_Jarvis)
         val p = AppThemePalette.forId(Settings(app).appTheme)
         val pad = dp(app, 14f).toInt()
-        val card = LinearLayout(app).apply {
+        val card = LinearLayout(themed).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
             elevation = dp(app, 14f)
@@ -75,18 +76,18 @@ object FloatingTaskWindow {
             }
         }
 
-        val header = LinearLayout(app).apply {
+        val header = LinearLayout(themed).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = TextView(app).apply {
+        val title = TextView(themed).apply {
             textSize = 13f
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(p.onSurface)
             typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
         }
-        val badge = TextView(app).apply {
+        val badge = TextView(themed).apply {
             textSize = 9.5f
             setTextColor(p.greenFg)
             setPadding(dp(app, 7f).toInt(), dp(app, 2f).toInt(), dp(app, 7f).toInt(), dp(app, 2f).toInt())
@@ -101,7 +102,7 @@ object FloatingTaskWindow {
         })
         header.addView(badge)
 
-        val step = TextView(app).apply {
+        val step = TextView(themed).apply {
             textSize = 11.5f
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
@@ -109,20 +110,22 @@ object FloatingTaskWindow {
             setPadding(0, dp(app, 6f).toInt(), 0, dp(app, 10f).toInt())
         }
 
-        val actions = LinearLayout(app).apply {
+        val actions = LinearLayout(themed).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
-        val openBtn = MaterialButton(app).apply {
+        val openBtn = MaterialButton(themed).apply {
             text = app.getString(R.string.open_jarvis)
             textSize = 11f
             isAllCaps = false
             setPadding(dp(app, 12f).toInt(), 0, dp(app, 12f).toInt(), 0)
             setOnClickListener {
-                app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                runCatching {
+                    app.startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
             }
         }
-        val stopBtn = MaterialButton(app).apply {
+        val stopBtn = MaterialButton(themed).apply {
             text = app.getString(R.string.stop)
             textSize = 11f
             isAllCaps = false
@@ -177,6 +180,9 @@ object FloatingTaskWindow {
 
         root = card; titleView = title; stepView = step; badgeView = badge; params = lp
         runCatching { windowManager.addView(card, lp) }
+            .onFailure {
+                root = null; titleView = null; stepView = null; badgeView = null; params = null
+            }
     }
 
     fun hide() {

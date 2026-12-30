@@ -12,13 +12,13 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class GeminiLiveClientTest {
 
-    @Test fun setupJsonUsesUppercaseThinkingLevelAndFolaDefault() {
+    @Test fun setupJsonOmitsThinkingConfigByDefaultAndUsesFola() {
         val json = GeminiLiveClient.buildSetupJson("gemini-live-1", "", "Hi")
         val setup = json.getJSONObject("setup")
         assertEquals("models/gemini-live-1", setup.getString("model"))
         val gen = setup.getJSONObject("generationConfig")
         assertEquals("AUDIO", gen.getJSONArray("responseModalities").getString(0))
-        assertEquals("MINIMAL", gen.getJSONObject("thinkingConfig").getString("thinkingLevel"))
+        assertFalse("thinkingConfig should be omitted by default to prevent WS 1007", gen.has("thinkingConfig"))
         assertEquals(
             "Fola",
             gen.getJSONObject("speechConfig")
@@ -26,6 +26,12 @@ class GeminiLiveClientTest {
                 .getJSONObject("prebuiltVoiceConfig")
                 .getString("voiceName"),
         )
+    }
+
+    @Test fun setupJsonIncludesUppercaseThinkingLevelWhenRequested() {
+        val json = GeminiLiveClient.buildSetupJson("gemini-live-1", "Puck", "Hi", includeThinkingConfig = true)
+        val gen = json.getJSONObject("setup").getJSONObject("generationConfig")
+        assertEquals("MINIMAL", gen.getJSONObject("thinkingConfig").getString("thinkingLevel"))
     }
 
     @Test fun pickLivePrefersGeminiLive1OverLegacyAndSkipsTranslate() {
@@ -39,6 +45,23 @@ class GeminiLiveClientTest {
             ),
         )
         assertEquals("gemini-live-1", picked)
+    }
+
+    @Test fun setupCompleteTriggersOnConnectedAndErrorsAreSurfaced() {
+        var connectedModel = ""
+        var errMsg = ""
+        val client = GeminiLiveClient(
+            apiKey = "test-key",
+            listener = object : GeminiLiveClient.Listener {
+                override fun onConnected(model: String) { connectedModel = model }
+                override fun onError(message: String, code: Int?) { errMsg = message }
+            },
+        )
+        client.handleServerJson("""{"setupComplete":{}}""")
+        assertEquals("gemini-live-1", connectedModel)
+
+        client.handleServerJson("""{"error":{"code":429,"message":"quota exceeded"}}""")
+        assertTrue(errMsg.contains("quota exceeded"))
     }
 
     @Test fun handlesTinyLeadingZeroChunkAndBargeInInterruption() {

@@ -192,6 +192,7 @@ class JarvisService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         // Models from earlier versions that are no longer used.
         listOf("vosk-model", "kws.old").forEach { java.io.File(filesDir, it).takeIf { f -> f.exists() }?.deleteRecursively() }
         settings = Settings(this)
@@ -296,6 +297,7 @@ class JarvisService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        if (activeInstance === this) activeInstance = null
         runCatching { unregisterReceiver(screenOff) }
         runCatching { privacyPrefs.unregisterOnSharedPreferenceChangeListener(modeChanged) }
         running = false
@@ -1079,6 +1081,7 @@ class JarvisService : Service() {
     /** Goes back to waiting for "Hey Jarvis" (loading any models downloaded since). */
     private fun resumeListening() {
         if (destroyed || !settings.switchedOn || state != State.IDLE) return
+        if (com.zaswix.agent.voice.LiveCallManager.isActive) return
         voice.echoCancellation = settings.interruptByTalking
         voice.load { error ->
             if (destroyed || state != State.IDLE) return@load
@@ -1326,9 +1329,23 @@ class JarvisService : Service() {
             context.stopService(Intent(context, JarvisService::class.java))
         }
 
-        /** For automatic starts (boot, phone control connecting): only if the user left Jarvis on. */
+        /** For automatic starts (boot, phone control connecting): only if the user left Zaswix on. */
         fun startIfSwitchedOn(context: Context) {
             if (Settings(context).switchedOn) start(context)
+        }
+
+        @Volatile private var activeInstance: JarvisService? = null
+
+        /** Releases idle wake-word AudioRecord so Gemini Live Call gets exclusive mic access on Android 12-16. */
+        fun pauseMicForLiveCall() {
+            val svc = activeInstance ?: return
+            svc.main.post { runCatching { svc.voice.stop() } }
+        }
+
+        /** Restores idle wake-word listening after Gemini Live Call ends. */
+        fun resumeMicAfterLiveCall() {
+            val svc = activeInstance ?: return
+            svc.main.post { runCatching { svc.resumeListening() } }
         }
     }
 }

@@ -94,6 +94,9 @@ object LiveCallManager {
         }
         if (!active.compareAndSet(false, true)) return true
 
+        // Release idle wake-word AudioRecord so Xiaomi/Android 15 never silences Live Call's mic.
+        com.zaswix.agent.service.JarvisService.pauseMicForLiveCall()
+
         val am = app.getSystemService(AudioManager::class.java)
         audioManager = am
         runCatching {
@@ -108,11 +111,21 @@ object LiveCallManager {
 
         initOutputTrack()
 
+        val setupWatchdog = Runnable {
+            if (active.get() && snapshot.state == State.CONNECTING) {
+                Log.w(TAG, "Gemini Live setup timed out")
+                publish(Snapshot(State.ERROR, error = "Gemini Live timed out. Check API key / internet."))
+                stop()
+            }
+        }
+        main.postDelayed(setupWatchdog, 8_000L)
+
         val wsClient = GeminiLiveClient(
             apiKey = key,
             voiceName = voice,
             listener = object : GeminiLiveClient.Listener {
                 override fun onConnected(model: String) {
+                    main.removeCallbacks(setupWatchdog)
                     publish(Snapshot(State.LISTENING, model = model, caption = "Listening hands-free · $voice"))
                     startMicCapture()
                 }
@@ -150,11 +163,13 @@ object LiveCallManager {
                 }
 
                 override fun onError(message: String, code: Int?) {
+                    main.removeCallbacks(setupWatchdog)
                     Log.w(TAG, "Gemini Live error: $message (code=$code)")
                     publish(Snapshot(State.ERROR, error = message, caption = message))
                 }
 
                 override fun onClosed() {
+                    main.removeCallbacks(setupWatchdog)
                     if (active.get()) stop()
                 }
             },
@@ -186,6 +201,7 @@ object LiveCallManager {
         runCatching { track?.pause(); track?.flush(); track?.release() }
         track = null
         runCatching { audioManager?.mode = previousAudioMode }
+        com.zaswix.agent.service.JarvisService.resumeMicAfterLiveCall()
         publish(Snapshot(State.IDLE))
     }
 
