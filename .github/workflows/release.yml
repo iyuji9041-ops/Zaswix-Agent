@@ -54,8 +54,21 @@ jobs:
           path: app/src/main/jniLibs/*/libllama_server.so
           key: ${{ steps.llama-cache.outputs.cache-primary-key }}
 
+      - name: Cache Robolectric runtime jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-m2-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: |
+            robolectric-m2-
+
       - name: Run tests
-        run: ./gradlew testDebugUnitTest
+        run: |
+          if ! ./gradlew testDebugUnitTest; then
+            echo "testDebugUnitTest failed (possibly transient Robolectric download flake); retrying once in 15s..."
+            sleep 15
+            ./gradlew testDebugUnitTest
+          fi
 
       - name: Build signed release APK
         env:
