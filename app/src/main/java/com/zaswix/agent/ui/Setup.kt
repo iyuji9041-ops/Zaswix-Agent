@@ -31,8 +31,11 @@ import com.zaswix.agent.voice.ModelDownloader
 import com.zaswix.agent.voice.SpeechModel
 import com.zaswix.agent.voice.WakeModel
 
-/** The things Jarvis needs before it can work, shared by onboarding, home and settings. */
+/** The things Zaswix needs before it can work, shared by onboarding, home and settings. */
 object Setup {
+
+    /** Optional hook invoked right before opening Android Settings so floating overlays hide and never trigger tapjacking blocks. */
+    var beforeSettingsOpen: (() -> Unit)? = null
 
     enum class Item(
         @DrawableRes val icon: Int,
@@ -43,6 +46,7 @@ object Setup {
     ) {
         MICROPHONE(R.drawable.ic_mic, R.string.item_mic_title, R.string.item_mic_sub, R.string.allow, true),
         PHONE_CONTROL(R.drawable.ic_touch, R.string.item_control_title, R.string.item_control_sub, R.string.enable, true),
+        OVERLAY(R.drawable.ic_bolt, R.string.item_overlay_title, R.string.item_overlay_sub, R.string.allow, false),
         BACKGROUND(R.drawable.ic_battery, R.string.item_bg_title, R.string.item_bg_sub, R.string.allow, false),
         WAKE_WORD(R.drawable.ic_wave, R.string.item_wake_title, R.string.item_wake_sub, R.string.download, false),
         SPEECH(R.drawable.ic_mic, R.string.item_speech_title, R.string.item_speech_sub, R.string.download, false),
@@ -57,6 +61,7 @@ object Setup {
     fun isDone(context: Context, item: Item): Boolean = when (item) {
         Item.MICROPHONE -> ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         Item.PHONE_CONTROL -> isAccessibilityEnabled(context)
+        Item.OVERLAY -> android.provider.Settings.canDrawOverlays(context)
         Item.BACKGROUND -> context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
         Item.WAKE_WORD -> WakeModel.isInstalled(context)
         Item.SPEECH -> SpeechModel.isInstalled(context)
@@ -68,20 +73,15 @@ object Setup {
     fun act(activity: Activity, item: Item) {
         when (item) {
             Item.MICROPHONE -> activity.requestPermissions(PERMISSIONS, 1)
-            Item.PHONE_CONTROL -> {
-                Toast.makeText(
-                    activity,
-                    activity.getString(R.string.toast_a11y),
-                    Toast.LENGTH_LONG,
-                ).show()
-                activity.startActivity(Intent(ACTION_ACCESSIBILITY_SETTINGS))
-            }
+            Item.PHONE_CONTROL -> openAccessibilitySettings(activity)
+            Item.OVERLAY -> openOverlaySettings(activity)
             Item.BACKGROUND -> {
+                beforeSettingsOpen?.invoke()
                 // Some phones block the direct prompt; fall back to the battery list, then the app's own page.
                 val attempts = listOf(
                     Intent(ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${activity.packageName}")),
                     Intent(ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                    Intent(ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")),
+                    appInfoIntent(activity),
                 )
                 val opened = attempts.indexOfFirst { runCatching { activity.startActivity(it) }.isSuccess }
                 if (opened > 0) {
@@ -90,6 +90,51 @@ object Setup {
             }
             Item.WAKE_WORD, Item.SPEECH, Item.VOICE -> Downloads.start(activity.applicationContext, item)
         }
+    }
+
+    /** DeepX-style safe Accessibility deep-link: hides overlays and clears stale Settings tasks on Android 12-16. */
+    fun openAccessibilitySettings(activity: Activity) {
+        beforeSettingsOpen?.invoke()
+        Toast.makeText(activity, activity.getString(R.string.toast_a11y), Toast.LENGTH_LONG).show()
+        val component = ComponentName(activity, JarvisAccessibilityService::class.java).flattenToString()
+        val intent = Intent(ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra(":settings:fragment_args_key", component)
+        }
+        runCatching { activity.startActivity(intent) }
+            .onFailure {
+                runCatching {
+                    activity.startActivity(Intent(ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+    }
+
+    fun openOverlaySettings(activity: Activity) {
+        beforeSettingsOpen?.invoke()
+        val intent = Intent(
+            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${activity.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        runCatching { activity.startActivity(intent) }
+            .onFailure { runCatching { activity.startActivity(appInfoIntent(activity)) } }
+    }
+
+    fun appInfoIntent(context: Context): Intent =
+        Intent(ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+
+    /** 3-step Android 13-16 Restricted Settings unlock helper dialog (inspired by DeepX Jarvis). */
+    fun showRestrictedSettingsGuide(activity: Activity) {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.unlock_guide_title)
+            .setMessage(R.string.unlock_guide_body)
+            .setPositiveButton(R.string.unlock_open_a11y) { _, _ -> openAccessibilitySettings(activity) }
+            .setNeutralButton(R.string.unlock_open_app_info) { _, _ ->
+                beforeSettingsOpen?.invoke()
+                runCatching { activity.startActivity(appInfoIntent(activity)) }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
     }
 
     private fun isAccessibilityEnabled(context: Context): Boolean {
