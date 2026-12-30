@@ -44,7 +44,7 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
             settings.cloudVoice(preset.id).takeIf { !preset.needsKey || it.apiKey.isNotBlank() }
         }
         if (explicit != null) return explicit
-        if (settings.geminiVoiceAlwaysOn && settings.voiceEngine == "system") {
+        if (settings.geminiVoiceAlwaysOn && (settings.voiceEngine == "system" || settings.voiceEngine == "kokoro")) {
             val key = settings.geminiApiKey()
             if (key.isNotBlank()) {
                 val g = settings.cloudVoice("gemini")

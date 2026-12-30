@@ -48,4 +48,26 @@ class GeminiVoiceTest {
         assertEquals("gemini-2.5-flash-preview-tts", GeminiModels.pickSpeech(ids.dropLast(2)))
         assertEquals("gemini-3-flash-tts", GeminiModels.pickSpeech(listOf("models/gemini-2.5-pro-preview-tts", "models/gemini-3-flash-tts")))
     }
+
+    @Test
+    fun wavHeaderIsStrippedBeforeRawPcmPlayback() {
+        val header = ByteArray(44)
+        "RIFF".toByteArray().copyInto(header, 0)
+        "WAVE".toByteArray().copyInto(header, 8)
+        "fmt ".toByteArray().copyInto(header, 12)
+        header[16] = 16 // fmt chunk size
+        // 24000 Hz little-endian at offset 24
+        header[24] = (24000 and 0xFF).toByte()
+        header[25] = ((24000 shr 8) and 0xFF).toByte()
+        "data".toByteArray().copyInto(header, 36)
+        header[40] = 6 // data chunk size
+        val pcm = byteArrayOf(10, 20, 30, 40, 50, 60)
+        val (stripped, rate) = CloudVoice.stripWavHeader(header + pcm)
+        assertArrayEquals(pcm, stripped)
+        assertEquals(24000, rate)
+        // Raw PCM passes through unchanged
+        val (raw, rawRate) = CloudVoice.stripWavHeader(pcm)
+        assertArrayEquals(pcm, raw)
+        assertEquals(null, rawRate)
+    }
 }

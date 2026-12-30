@@ -984,7 +984,11 @@ class JarvisService : Service() {
         cancelAck()
         val r = Runnable {
             pendingAck = null
-            if (!destroyed && !isStale(id) && state == State.WORKING) say(acks.next())
+            if (!destroyed && !isStale(id) && state == State.WORKING) {
+                // Skip speaking a separate "Give me a second." over Gemini cloud TTS (avoids extra quota + pop/glitch).
+                val geminiActive = settings.geminiVoiceAlwaysOn && settings.geminiApiKey().isNotBlank() && settings.aiMode != AiMode.OFFLINE
+                if (!geminiActive) say(acks.next()) else update("Still working…")
+            }
         }
         pendingAck = r
         main.postDelayed(r, ACK_DELAY_MS)
@@ -1088,9 +1092,9 @@ class JarvisService : Service() {
             voice.wakeEnabled = settings.wakeWordEnabled
             when {
                 error != null -> update(error)
-                !settings.wakeWordEnabled -> { voice.stop(); update("Ready. Tap the mic to talk.") }
-                !voice.hasWakeWord -> update("Ready. Download the wake word in Settings to use \"${settings.wakePromptPhrase}\".")
-                else -> { voice.start(); update("Say \"${settings.wakePromptPhrase}\"") }
+                !settings.wakeWordEnabled -> { voice.stop(); update("Ready. Tap sparkle for Live Call or Talk.") }
+                !voice.hasWakeWord -> update("Ready. Tap sparkle for hands-free Live Call, or download wake word in Settings.")
+                else -> { voice.start(); update("Say \"${settings.wakePromptPhrase}\" or tap sparkle for Live Call") }
             }
         }
     }
@@ -1268,22 +1272,22 @@ class JarvisService : Service() {
         private const val MAX_EXCHANGES = 6
         /** A search that names no site, this soon after the last exchange, is about the app Jarvis left in front. */
         private const val IN_APP_SEARCH_MS = 3 * 60_000L
-        /** How long to wait for a follow-up after a reply. */
-        private const val FOLLOW_UP_MS = 6000L
+        /** How long to wait for a follow-up after a reply (12s hands-free window). */
+        private const val FOLLOW_UP_MS = 12000L
         /** The same sentence starting again within this time of the first is one request heard twice (a double wake-up or an echo). */
         private const val DUPLICATE_WINDOW_MS = 1200L
         /** A new screen task waits this long for the one it replaces to let go of the screen. */
         private const val UI_LOCK_WAIT_MS = 5000L
         /** The longest a phone task keeps the screen on. */
         private const val PHONE_TASK_SCREEN_MS = 5 * 60_000L
-        /** An answer that takes longer than this gets one short acknowledgement. */
-        private const val ACK_DELAY_MS = 1500L
+        /** An answer that takes longer than this gets one short acknowledgement (non-Gemini voice only). */
+        private const val ACK_DELAY_MS = 3500L
         /** A repeated command within this time after a failed one can teach Jarvis the first (mis-heard) name. */
         private const val RETRY_LEARN_MS = 20_000L
         private const val TRIM_RUNNING_CRITICAL = 15 // ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
 
         /** The chat model's system prompt. It changes only with the language setting, so it stays cacheable. */
-        fun chatPrompt(speechLanguage: String) = "You are Jarvis, a helpful Android phone assistant. " +
+        fun chatPrompt(speechLanguage: String) = "You are Zaswix, a helpful Android phone assistant. " +
             "Reply naturally and concisely. ${ReplyLanguage.instruction(speechLanguage)} " +
             "You are in conversation mode and cannot operate the phone in this mode. " +
             "Never claim you performed a phone action."

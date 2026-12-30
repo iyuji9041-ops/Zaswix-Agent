@@ -231,10 +231,14 @@ object GeminiModels {
         "Leda", "Zephyr", "Enceladus", "Umbriel", "Sulafat", "Fola",
     )
 
-    /** Ordered production defaults for Gemini Live `BidiGenerateContent` WebSocket. */
+    /** Ordered production defaults for Gemini Live `BidiGenerateContent` WebSocket (matches DeepX order). */
     private val LIVE_PREFERRED_ORDER = listOf(
+        "gemini-3.8-live",
+        "gemini-3.8-live-extended-thinking",
         "gemini-live-1",
         "gemini-4-live",
+        "gemini-3.1-flash-live-preview",
+        "gemini-2.5-flash-native-audio-preview-12-2025",
     )
 
     /** Pick the best conversational `BidiGenerateContent` Live model among [ids]. */

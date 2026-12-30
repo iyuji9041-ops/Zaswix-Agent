@@ -162,7 +162,11 @@ class HomeFragment : Fragment() {
                 Phase.LISTENING -> getString(R.string.phase_listening)
                 Phase.WORKING -> getString(R.string.phase_working)
             }
-            ui.statusText.text = if (JarvisService.running) JarvisService.status else getString(R.string.home_off_status)
+            ui.statusText.text = when {
+                JarvisService.running -> JarvisService.status
+                liveSnap.state == LiveCallManager.State.ERROR && !liveSnap.error.isNullOrBlank() -> "Live Call: ${liveSnap.error}"
+                else -> getString(R.string.home_off_status)
+            }
             ui.abortButton.visibility = if (phase == Phase.WORKING) View.VISIBLE else View.GONE
             ui.abortButton.text = getString(R.string.abort_task)
         }

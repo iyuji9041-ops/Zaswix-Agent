@@ -35,7 +35,7 @@ object AudioOut {
     fun interrupt(): Int {
         val gen = generation.incrementAndGet()
         envelopes.clear()
-        track?.let { runCatching { it.pause(); it.flush() } } // also interrupts a blocking write
+        release()
         return gen
     }
 
@@ -53,17 +53,23 @@ object AudioOut {
         return 0f
     }
 
-    /** Frees the speaker; it's recreated on the next utterance. */
+    /** Frees the speaker; it's recreated cleanly on the next utterance so no stale buffer pops play. */
+    @Synchronized
     fun release() {
-        track?.release()
+        val old = track
         track = null
+        if (old != null) {
+            runCatching { old.pause() }
+            runCatching { old.flush() }
+            runCatching { old.release() }
+        }
     }
 
     /** One utterance. Not thread-safe: use it from a single worker thread. */
     class Playback(private val ticket: Int) {
         private var endAt = 0L
         private var started = false
-        private val out = audioTrack()
+        private val out = createTrack()
 
         init { if (isCurrent(ticket)) lastSamplesPlayed = 0 }
 
@@ -71,12 +77,19 @@ object AudioOut {
         fun write(samples: FloatArray): Boolean {
             if (!isCurrent(ticket)) return false
             if (samples.isEmpty()) return true
-            if (!started) { out.play(); started = true }
+            val firstChunk = !started
+            val pcm = ShortArray(samples.size) { i ->
+                var s = samples[i].coerceIn(-1f, 1f)
+                // Tiny 5 ms fade-in on first chunk eliminates start-of-track pop/buzz clicks.
+                if (firstChunk && i < FADE_SAMPLES) {
+                    s *= i.toFloat() / FADE_SAMPLES
+                }
+                (s * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+            }
+            if (firstChunk) { out.play(); started = true }
             recordEnvelope(maxOf(endAt, SystemClock.elapsedRealtime()), samples)
-            out.write(samples, 0, samples.size, AudioTrack.WRITE_BLOCKING)
+            out.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
             lastSamplesPlayed += samples.size
-            // Track the end time on the wall clock rather than the playback head, which is
-            // unreliable across pause/flush and for clips shorter than the start threshold.
             val now = SystemClock.elapsedRealtime()
             endAt = maxOf(endAt, now) + samples.size * 1000L / SAMPLE_RATE
             return isCurrent(ticket)
@@ -91,13 +104,30 @@ object AudioOut {
             return write(if (rate == SAMPLE_RATE) samples else resample(samples, rate))
         }
 
-        /** Waits until everything written has been heard (or the speech is interrupted). */
+        /** Waits until everything written has been heard (or the speech is interrupted), then releases cleanly. */
         fun finish() {
-            if (!started) return
+            if (!started) {
+                releaseIfCurrent()
+                return
+            }
             while (isCurrent(ticket) && SystemClock.elapsedRealtime() < endAt + 120) Thread.sleep(20)
-            if (isCurrent(ticket)) out.stop() // also plays out anything still buffered
+            if (isCurrent(ticket)) runCatching { out.stop() }
+            releaseIfCurrent()
+        }
+
+        private fun releaseIfCurrent() {
+            synchronized(AudioOut) {
+                if (track === out) {
+                    track = null
+                    runCatching { out.release() }
+                } else {
+                    runCatching { out.release() }
+                }
+            }
         }
     }
+
+    private const val FADE_SAMPLES = SAMPLE_RATE / 200 // 5 ms @ 24 kHz
 
     private fun resample(x: FloatArray, from: Int): FloatArray {
         val ratio = from.toDouble() / SAMPLE_RATE
@@ -126,9 +156,9 @@ object AudioOut {
     }
 
     @Synchronized
-    private fun audioTrack(): AudioTrack {
-        track?.let { return it }
-        val minBuf = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
+    private fun createTrack(): AudioTrack {
+        release()
+        val minBuf = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val t = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -138,16 +168,14 @@ object AudioOut {
             )
             .setAudioFormat(
                 AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(SAMPLE_RATE)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
-            .setBufferSizeInBytes(maxOf(minBuf, SAMPLE_RATE * 4 / 4)) // ~250 ms
+            .setBufferSizeInBytes(maxOf(minBuf, SAMPLE_RATE * 2 / 4)) // ~250 ms @ 16-bit mono
             .build()
-        // Start playing as soon as there is any audio, so short clips like "Yes?" aren't held back.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) runCatching { t.setStartThresholdInFrames(256) }
         track = t
         return t
     }

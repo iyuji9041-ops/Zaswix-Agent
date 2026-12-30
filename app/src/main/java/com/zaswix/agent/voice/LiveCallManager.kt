@@ -106,7 +106,7 @@ object LiveCallManager {
             am.isSpeakerphoneOn = true
         }
 
-        val voice = settings.cloudVoice("gemini").voice.ifBlank { settings.geminiLiveVoice }.ifBlank { "Fola" }
+        val voice = settings.cloudVoice("gemini").voice.ifBlank { settings.geminiLiveVoice }.ifBlank { "Charon" }
         publish(Snapshot(State.CONNECTING, caption = "Connecting Gemini Live ($voice)…"))
 
         initOutputTrack()
@@ -115,10 +115,10 @@ object LiveCallManager {
             if (active.get() && snapshot.state == State.CONNECTING) {
                 Log.w(TAG, "Gemini Live setup timed out")
                 publish(Snapshot(State.ERROR, error = "Gemini Live timed out. Check API key / internet."))
-                stop()
+                stop(keepError = true)
             }
         }
-        main.postDelayed(setupWatchdog, 8_000L)
+        main.postDelayed(setupWatchdog, 15_000L)
 
         val wsClient = GeminiLiveClient(
             apiKey = key,
@@ -170,7 +170,7 @@ object LiveCallManager {
 
                 override fun onClosed() {
                     main.removeCallbacks(setupWatchdog)
-                    if (active.get()) stop()
+                    if (active.get()) stop(keepError = snapshot.state == State.ERROR)
                 }
             },
         )
@@ -183,9 +183,10 @@ object LiveCallManager {
         if (active.get()) client?.sendText(text)
     }
 
-    fun stop() {
+    fun stop(keepError: Boolean = false) {
+        val prevError = snapshot.takeIf { keepError && it.state == State.ERROR }
         if (!active.compareAndSet(true, false)) {
-            if (snapshot.state != State.IDLE) publish(Snapshot(State.IDLE))
+            if (!keepError && snapshot.state != State.IDLE) publish(Snapshot(State.IDLE))
             return
         }
         runCatching { client?.close() }
@@ -202,7 +203,7 @@ object LiveCallManager {
         track = null
         runCatching { audioManager?.mode = previousAudioMode }
         com.zaswix.agent.service.JarvisService.resumeMicAfterLiveCall()
-        publish(Snapshot(State.IDLE))
+        publish(prevError ?: Snapshot(State.IDLE))
     }
 
     private fun initOutputTrack() {

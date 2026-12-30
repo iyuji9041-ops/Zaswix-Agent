@@ -313,7 +313,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
         /** Gemini makes the whole clip before sending any of it, so its first sound comes later. */
         private const val GEMINI_FIRST_AUDIO_TIMEOUT_MS = 12000L
 
-        /** The 16-bit PCM in a Gemini speech response, and its sample rate when the response gives one. */
+        /** The 16-bit PCM in a Gemini speech response (with any WAV/RIFF header stripped), and its sample rate. */
         fun geminiAudio(body: String): Pair<ByteArray, Int?> {
             val parts = runCatching {
                 JSONObject(body).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
@@ -323,9 +323,44 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
             for (i in 0 until parts.length()) {
                 val data = parts.getJSONObject(i).optJSONObject("inlineData") ?: continue
                 rate = rate ?: Regex("""rate=(\d+)""").find(data.optString("mimeType"))?.groupValues?.get(1)?.toIntOrNull()
-                out.write(android.util.Base64.decode(data.optString("data"), android.util.Base64.DEFAULT))
+                val raw = android.util.Base64.decode(data.optString("data"), android.util.Base64.DEFAULT)
+                val (pcm, wavRate) = stripWavHeader(raw)
+                if (rate == null && wavRate != null) rate = wavRate
+                out.write(pcm)
             }
             return out.toByteArray() to rate
+        }
+
+        /** Strips a RIFF/WAVE header if present so raw PCM playback never plays header bytes as static. */
+        internal fun stripWavHeader(bytes: ByteArray): Pair<ByteArray, Int?> {
+            if (bytes.size < 44) return bytes to null
+            val isRiff = bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+                bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte()
+            val isWave = bytes[8] == 'W'.code.toByte() && bytes[9] == 'A'.code.toByte() &&
+                bytes[10] == 'V'.code.toByte() && bytes[11] == 'E'.code.toByte()
+            if (!isRiff || !isWave) return bytes to null
+            val wavRate = (bytes[24].toInt() and 0xFF) or
+                ((bytes[25].toInt() and 0xFF) shl 8) or
+                ((bytes[26].toInt() and 0xFF) shl 16) or
+                ((bytes[27].toInt() and 0xFF) shl 24)
+            var pos = 12
+            while (pos + 8 <= bytes.size) {
+                val id0 = bytes[pos]; val id1 = bytes[pos + 1]; val id2 = bytes[pos + 2]; val id3 = bytes[pos + 3]
+                val chunkSize = (bytes[pos + 4].toInt() and 0xFF) or
+                    ((bytes[pos + 5].toInt() and 0xFF) shl 8) or
+                    ((bytes[pos + 6].toInt() and 0xFF) shl 16) or
+                    ((bytes[pos + 7].toInt() and 0xFF) shl 24)
+                if (id0 == 'd'.code.toByte() && id1 == 'a'.code.toByte() &&
+                    id2 == 't'.code.toByte() && id3 == 'a'.code.toByte()
+                ) {
+                    val start = pos + 8
+                    val end = if (chunkSize > 0 && start + chunkSize <= bytes.size) start + chunkSize else bytes.size
+                    return bytes.copyOfRange(start, end) to wavRate.takeIf { it in 8000..96000 }
+                }
+                if (chunkSize < 0) break
+                pos += 8 + chunkSize + (chunkSize and 1)
+            }
+            return bytes.copyOfRange(44, bytes.size) to wavRate.takeIf { it in 8000..96000 }
         }
         private const val TAG = "CloudVoice"
         /** How gpt-4o voices are asked to sound. */

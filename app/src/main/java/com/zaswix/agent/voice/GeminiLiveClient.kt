@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class GeminiLiveClient(
     private val apiKey: String,
-    private val voiceName: String = "Fola",
+    private val voiceName: String = "Charon",
     private val systemPrompt: String = DEFAULT_PROMPT,
     private val http: OkHttpClient = defaultClient(),
     private val listener: Listener,
@@ -38,7 +38,7 @@ class GeminiLiveClient(
     }
 
     @Volatile private var ws: WebSocket? = null
-    @Volatile private var activeModel: String = "gemini-live-1"
+    @Volatile private var activeModel: String = "gemini-3.8-live"
     private val closedByUser = AtomicBoolean(false)
     private val setupReady = AtomicBoolean(false)
     private val switchingModel = AtomicBoolean(false)
@@ -229,8 +229,8 @@ class GeminiLiveClient(
             systemPrompt: String,
             includeThinkingConfig: Boolean = false,
         ): JSONObject {
-            val cleanModel = model.removePrefix("models/").trim().ifBlank { "gemini-live-1" }
-            val cleanVoice = voiceName.trim().ifBlank { "Fola" }
+            val cleanModel = model.removePrefix("models/").trim().ifBlank { "gemini-3.8-live" }
+            val cleanVoice = voiceName.trim().ifBlank { "Charon" }
             val genConfig = JSONObject()
                 .put("responseModalities", JSONArray().put("AUDIO"))
                 .put(
