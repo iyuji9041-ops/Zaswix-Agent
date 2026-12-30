@@ -64,8 +64,8 @@ class FloatingPillDockView @JvmOverloads constructor(
         clipChildren = false
 
         indicator.background = indicatorDrawable
-        addView(indicator, LayoutParams(0, LayoutParams.MATCH_PARENT))
-        addView(row, LayoutParams(LayoutParams.WRAP_CONTENT, dp(46f).toInt()))
+        addView(indicator, LayoutParams(0, dp(46f).toInt(), Gravity.START or Gravity.CENTER_VERTICAL))
+        addView(row, LayoutParams(LayoutParams.WRAP_CONTENT, dp(46f).toInt(), Gravity.CENTER_VERTICAL))
 
         val tabs = listOf(
             Tab(R.id.nav_home, context.getString(R.string.nav_home), R.drawable.ic_home),

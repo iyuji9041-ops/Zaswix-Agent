@@ -153,7 +153,7 @@ object FloatingTaskWindow {
             gravity = Gravity.TOP or Gravity.START
             x = dp(app, 16f).toInt()
             y = dp(app, 86f).toInt()
-            title = "Zaswix floating task window"
+            setTitle("Zaswix floating task window")
         }
 
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0

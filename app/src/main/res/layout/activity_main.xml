@@ -62,13 +62,13 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="40dp" />
+        android:layout_marginBottom="64dp" />
 
-    <!-- Docked overlapping circular 4-color Gemini sparkle button (starts/stops hands-free Live Call) -->
+    <!-- Docked circular 4-color Gemini sparkle button (starts/stops hands-free Live Call) -->
     <FrameLayout
         android:id="@+id/liveCallFab"
-        android:layout_width="56dp"
-        android:layout_height="56dp"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="10dp"
         android:background="@drawable/bg_live_fab"
@@ -79,8 +79,8 @@
 
         <ImageView
             android:id="@+id/liveCallIcon"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:layout_gravity="center"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_gemini_sparkle" />
