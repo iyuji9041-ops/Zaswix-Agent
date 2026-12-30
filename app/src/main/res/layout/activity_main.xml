@@ -1,30 +1,97 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/mainRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_screen"
-    android:orientation="vertical">
+    android:background="@color/bg">
 
+    <!-- Full-bleed page container; fragments add bottom padding to clear the floating pill dock -->
     <FrameLayout
         android:id="@+id/pages"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1" />
+        android:layout_height="match_parent" />
 
+    <!-- Bottom gradient scrim underneath the floating pill dock -->
     <View
+        android:id="@+id/dockScrim"
         android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="@color/stroke" />
+        android:layout_height="112dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_dock_scrim"
+        android:clickable="false"
+        android:importantForAccessibility="no" />
 
+    <!-- Subtle top-right Controls pill (matches HTML mockup & prototype screenshots) -->
+    <LinearLayout
+        android:id="@+id/controlsPill"
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="14dp"
+        android:layout_marginEnd="18dp"
+        android:background="@drawable/bg_pill"
+        android:clickable="true"
+        android:elevation="4dp"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp">
+
+        <ImageView
+            android:id="@+id/controlsIcon"
+            android:layout_width="14dp"
+            android:layout_height="14dp"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_controls" />
+
+        <TextView
+            android:id="@+id/controlsLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/controls"
+            android:textColor="@color/text"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Material 3 Expressive Floating Pill Dock -->
+    <com.zaswix.agent.ui.FloatingPillDockView
+        android:id="@+id/pillDock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="64dp" />
+
+    <!-- Docked circular 4-color Gemini sparkle button (starts/stops hands-free Live Call) -->
+    <FrameLayout
+        android:id="@+id/liveCallFab"
+        android:layout_width="50dp"
+        android:layout_height="50dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="10dp"
+        android:background="@drawable/bg_live_fab"
+        android:clickable="true"
+        android:contentDescription="@string/live_call_title"
+        android:elevation="16dp"
+        android:focusable="true">
+
+        <ImageView
+            android:id="@+id/liveCallIcon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_gemini_sparkle" />
+    </FrameLayout>
+
+    <!-- Hidden nav retained solely so legacy Robolectric tests referencing R.id.nav keep working seamlessly -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
         android:id="@+id/nav"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/surface"
-        app:itemActiveIndicatorStyle="@style/Jarvis.NavIndicator"
-        app:itemIconTint="@color/nav_item"
-        app:itemTextColor="@color/nav_item"
-        app:labelVisibilityMode="labeled"
+        android:layout_gravity="bottom"
+        android:visibility="gone"
         app:menu="@menu/bottom_nav" />
-</LinearLayout>
+</FrameLayout>

@@ -5,17 +5,19 @@
     android:id="@+id/scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipToPadding="false"
     android:fillViewport="true">
 
     <LinearLayout
+        android:id="@+id/homeContent"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:focusable="true"
         android:focusableInTouchMode="true"
         android:orientation="vertical"
         android:paddingHorizontal="18dp"
-        android:paddingTop="20dp"
-        android:paddingBottom="24dp">
+        android:paddingTop="56dp"
+        android:paddingBottom="132dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -23,36 +25,32 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/homeTitle"
+                style="@style/Jarvis.PageTitle"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    style="@style/Jarvis.PageTitle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Jarvis"
-                    tools:ignore="HardcodedText" />
-            </LinearLayout>
+                android:text="@string/app_name_display" />
 
             <TextView
                 android:id="@+id/modelPill"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:background="@drawable/bg_pill"
                 android:drawablePadding="2dp"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
                 android:gravity="center_vertical"
-                android:maxWidth="150dp"
+                android:maxWidth="160dp"
                 android:maxLines="1"
                 android:paddingHorizontal="12dp"
-                android:paddingVertical="6dp"
+                android:paddingVertical="7dp"
                 android:textColor="@color/text_dim"
-                android:textSize="14sp"
+                android:textSize="12.5sp"
                 app:drawableEndCompat="@drawable/ic_chevron"
                 app:drawableTint="@color/text_dim"
-                tools:text="Claude" />
+                tools:text="Add a model" />
         </LinearLayout>
 
         <!-- Shown after a crash, so the user can send the report -->
@@ -61,7 +59,7 @@
             style="@style/Jarvis.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="14dp"
             android:visibility="gone"
             app:contentPadding="14dp"
             app:strokeColor="@color/danger"
@@ -77,8 +75,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/crash_banner"
                     android:textColor="@color/text"
-                    android:textSize="14sp"
-                    tools:ignore="HardcodedText" />
+                    android:textSize="13sp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -93,8 +90,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="@string/dismiss"
-                        android:textColor="@color/text_dim"
-                        tools:ignore="HardcodedText" />
+                        android:textColor="@color/text_dim" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/crashShare"
@@ -102,86 +98,85 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
-                        android:text="@string/crash_share"
-                        tools:ignore="HardcodedText" />
+                        android:text="@string/crash_share" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Shown until required setup is complete -->
-        <com.google.android.material.card.MaterialCardView
+        <!-- Amber setup banner (matches HTML mockup) -->
+        <LinearLayout
             android:id="@+id/setupBanner"
-            style="@style/Jarvis.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
+            android:background="@drawable/bg_amber_banner"
             android:clickable="true"
             android:focusable="true"
-            app:contentPadding="14dp"
-            app:strokeColor="@color/warn"
-            app:strokeWidth="1dp">
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="15dp"
+            android:paddingVertical="13dp">
 
-            <LinearLayout
-                android:layout_width="match_parent"
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_bolt"
+                app:tint="@color/warn" />
+
+            <TextView
+                android:id="@+id/setupBannerText"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:lineSpacingExtra="2dp"
+                android:textColor="@color/text"
+                android:textSize="12.5sp"
+                tools:text="Zaswix still needs: phone control, an AI model. Tap to finish setup." />
 
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@drawable/ic_bolt"
-                    app:tint="@color/warn"
-                    tools:ignore="ContentDescription" />
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_chevron"
+                app:tint="@color/warn" />
+        </LinearLayout>
 
-                <TextView
-                    android:id="@+id/setupBannerText"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:layout_weight="1"
-                    android:textColor="@color/text"
-                    android:textSize="14sp"
-                    tools:text="2 setup steps left. Tap to finish." />
-
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:src="@drawable/ic_chevron"
-                    app:tint="@color/text_dim"
-                    tools:ignore="ContentDescription" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
+        <!-- Interactive M3 Expressive Orb Stage -->
         <com.zaswix.agent.ui.ArcReactorView
             android:id="@+id/reactor"
-            android:layout_width="180dp"
-            android:layout_height="180dp"
+            android:layout_width="156dp"
+            android:layout_height="156dp"
             android:layout_gravity="center_horizontal"
-            android:layout_marginTop="40dp" />
+            android:layout_marginTop="34dp"
+            android:clickable="true"
+            android:focusable="true" />
 
         <TextView
             android:id="@+id/statusLabel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
+            android:layout_marginTop="18dp"
             android:fontFamily="sans-serif-medium"
             android:gravity="center"
+            android:letterSpacing="-0.02"
             android:textColor="@color/text"
-            android:textSize="20sp"
-            tools:text="Ready" />
+            android:textSize="22sp"
+            android:textStyle="bold"
+            tools:text="Off" />
 
         <TextView
             android:id="@+id/statusText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="4dp"
             android:gravity="center"
             android:lineSpacingExtra="2dp"
             android:paddingHorizontal="12dp"
             android:textColor="@color/text_dim"
-            android:textSize="15sp"
-            tools:text="Say &quot;Hey Jarvis&quot;" />
+            android:textSize="13sp"
+            tools:text="Turn Zaswix on to start listening" />
 
         <TextView
             android:id="@+id/lastResult"
@@ -191,17 +186,17 @@
             android:gravity="center"
             android:paddingHorizontal="16dp"
             android:textColor="@color/text_dim"
-            android:textSize="13sp"
+            android:textSize="12.5sp"
             android:visibility="gone" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/powerButton"
             android:layout_width="match_parent"
             android:layout_height="52dp"
-            android:layout_marginTop="32dp"
+            android:layout_marginTop="24dp"
             android:fontFamily="sans-serif-medium"
-            android:textSize="15sp"
-            app:cornerRadius="12dp"
+            android:textSize="14.5sp"
+            app:cornerRadius="999dp"
             app:icon="@drawable/ic_power"
             app:iconGravity="textStart"
             tools:text="Turn on" />
@@ -210,26 +205,27 @@
             android:id="@+id/abortButton"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
-            android:layout_height="52dp"
+            android:layout_height="48dp"
             android:layout_marginTop="10dp"
             android:text="@string/abort_task"
             android:textColor="@color/warn"
             android:visibility="gone"
-            app:cornerRadius="12dp"
+            app:cornerRadius="999dp"
             app:icon="@drawable/ic_stop"
             app:iconGravity="textStart"
             app:iconTint="@color/warn"
-            app:strokeColor="@color/warn"
-            tools:ignore="HardcodedText" />
+            app:strokeColor="@color/warn" />
 
+        <!-- Rounded Pill Command Bar -->
         <LinearLayout
+            android:id="@+id/commandBar"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="54dp"
             android:layout_marginTop="12dp"
             android:background="@drawable/bg_command"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="16dp"
+            android:paddingStart="18dp"
             android:paddingEnd="6dp">
 
             <EditText
@@ -244,54 +240,67 @@
                 android:inputType="textCapSentences"
                 android:textColor="@color/text"
                 android:textColorHint="@color/text_dim"
-                android:textSize="15sp"
-                tools:ignore="HardcodedText" />
+                android:textSize="14sp" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/talkButton"
                 style="@style/Widget.Material3.Button.IconButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:contentDescription="@string/talk"
                 app:icon="@drawable/ic_mic"
-                app:iconTint="@color/text_dim"
-                tools:ignore="HardcodedText" />
+                app:iconTint="@color/text_dim" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/sendButton"
                 style="@style/Widget.Material3.Button.IconButton.Filled"
-                android:layout_width="46dp"
-                android:layout_height="46dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:contentDescription="@string/run_command"
-                app:icon="@drawable/ic_send"
-                tools:ignore="HardcodedText" />
+                app:icon="@drawable/ic_send" />
         </LinearLayout>
 
-        <Button
-            android:id="@+id/routinesButton"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+        <!-- Side-by-side Routines + Task history pills (matches HTML mockup) -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/routines" />
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/historyButton"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:text="@string/task_history"
-            tools:ignore="HardcodedText" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/routinesButton"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="@string/routines"
+                android:textSize="13.5sp"
+                app:cornerRadius="999dp"
+                app:icon="@drawable/ic_wave"
+                app:iconGravity="textStart"
+                app:iconSize="16dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/historyButton"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:text="@string/task_history"
+                android:textColor="@color/text_dim"
+                android:textSize="13.5sp"
+                app:cornerRadius="999dp" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/wakeExample"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="18dp"
             android:gravity="center"
-            tools:text="Try “Hey Jarvis, text Mum I’m on my way”"
             android:textColor="@color/text_dim"
             android:textSize="12sp"
-            tools:ignore="HardcodedText" />
+            tools:text="Try “Hey Zaswix, text Mum I’m on my way”" />
     </LinearLayout>
 </ScrollView>

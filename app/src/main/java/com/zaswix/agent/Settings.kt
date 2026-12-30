@@ -101,10 +101,82 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("screenshots", true) // on by default, as in the first versions
         set(v) = prefs.edit().putBoolean("screenshots", v).apply()
 
-    /** Shows a glowing Skydive-style animated cursor + ripple when Jarvis taps or swipes the screen. */
+    /** Shows a glowing animated cursor + ripple when Zaswix taps or swipes (off by default). */
     var showAgentCursor: Boolean
-        get() = prefs.getBoolean("show_agent_cursor", true)
+        get() = prefs.getBoolean("show_agent_cursor", false)
         set(v) = prefs.edit().putBoolean("show_agent_cursor", v).apply()
+
+    // ---- Material 3 Expressive Appearance & Floating Agent ----
+
+    /** "obsidian" (default AMOLED), "crimson", "slate", or "light". */
+    var appTheme: String
+        get() = prefs.getString("app_theme", "obsidian") ?: "obsidian"
+        set(v) = prefs.edit().putString("app_theme", v).apply()
+
+    /** "standard" (labeled), "expand" (active label), or "minimal" (icon-only). */
+    var dockStyle: String
+        get() = prefs.getString("dock_style", "standard") ?: "standard"
+        set(v) = prefs.edit().putString("dock_style", v).apply()
+
+    /** Draggable floating agent avatar overlay shown on top of apps. */
+    var floatingAvatarEnabled: Boolean
+        get() = prefs.getBoolean("floating_avatar_enabled", true)
+        set(v) = prefs.edit().putBoolean("floating_avatar_enabled", v).apply()
+
+    /** Optional custom image/GIF/WebP URI (copied into app filesDir for reliability). */
+    var floatingAvatarPath: String
+        get() = prefs.getString("floating_avatar_path", "") ?: ""
+        set(v) = prefs.edit().putString("floating_avatar_path", v.trim()).apply()
+
+    var floatingAvatarSizeDp: Int
+        get() = prefs.getInt("floating_avatar_size_dp", 64).coerceIn(48, 128)
+        set(v) = prefs.edit().putInt("floating_avatar_size_dp", v.coerceIn(48, 128)).apply()
+
+    // ---- Gemini Live, Hybrid Brain & Background Screen ----
+
+    /** Prebuilt Gemini Live / TTS human voice (default Fola for gemini-live-1). */
+    var geminiLiveVoice: String
+        get() = prefs.getString("gemini_live_voice", "Fola") ?: "Fola"
+        set(v) = prefs.edit().putString("gemini_live_voice", v.trim().ifEmpty { "Fola" }).apply()
+
+    /** When a Gemini key exists, prefer Gemini human voice even when Antigravity is the brain. */
+    var geminiVoiceAlwaysOn: Boolean
+        get() = prefs.getBoolean("gemini_voice_always_on", true)
+        set(v) = prefs.edit().putBoolean("gemini_voice_always_on", v).apply()
+
+    /** Default Antigravity CLI to low effort for fast spoken replies. */
+    var antigravityFastMode: Boolean
+        get() = prefs.getBoolean("antigravity_fast_mode", true)
+        set(v) = prefs.edit().putBoolean("antigravity_fast_mode", v).apply()
+
+    /** Show Mika-style floating live task window during phone tasks. */
+    var floatingTaskWindowEnabled: Boolean
+        get() = prefs.getBoolean("floating_task_window_enabled", true)
+        set(v) = prefs.edit().putBoolean("floating_task_window_enabled", v).apply()
+
+    /** Prefer background VirtualDisplay execution when wireless debugging helper is paired (Android 12+). */
+    var backgroundScreenEnabled: Boolean
+        get() = prefs.getBoolean("background_screen_enabled", false)
+        set(v) = prefs.edit().putBoolean("background_screen_enabled", v).apply()
+
+    /** Returns the saved Gemini API key from either voice settings or any Gemini model profile. */
+    fun geminiApiKey(): String =
+        prefs.getString("tts_gemini_key", "").orEmpty().trim()
+            .ifEmpty { keyFromModels("gemini").trim() }
+
+    /** Automatically enables Gemini voice when a user pastes a Gemini API key in Models. */
+    fun autoConfigureGeminiKey(key: String) {
+        val clean = key.trim()
+        if (clean.isEmpty()) return
+        val existingVoice = prefs.getString("tts_gemini_voice", "").orEmpty().ifBlank { geminiLiveVoice }
+        prefs.edit()
+            .putString("tts_gemini_key", clean)
+            .putString("tts_gemini_model", "auto")
+            .putString("tts_gemini_voice", existingVoice)
+            .putString("voice_engine", "gemini")
+            .putBoolean("gemini_voice_always_on", true)
+            .apply()
+    }
 
     var customWakePhrase: String
         get() = prefs.getString("custom_wake_phrase", "").orEmpty()

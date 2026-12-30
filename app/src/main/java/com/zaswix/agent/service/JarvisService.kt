@@ -289,7 +289,7 @@ class JarvisService : Service() {
         if (destroyed || state != State.IDLE) return
         when (problem) {
             "ok" -> update("Say \"${settings.wakePromptPhrase}\"")
-            "blocked" -> update("Android is blocking the microphone. Open Jarvis once, then try again.")
+            "blocked" -> update("Android is blocking the microphone. Open Zaswix once, then try again.")
             else -> update("Microphone busy. Reconnecting…")
         }
     }
@@ -446,7 +446,7 @@ class JarvisService : Service() {
         } else if (settings.aiMode == AiMode.OFFLINE || locked) {
             state = State.IDLE
             resumeListening()
-            update("Unlock Jarvis and type your command, or install offline English recognition.")
+            update("Unlock Zaswix and type your command, or install offline English recognition.")
         } else {
             voice.stop() // Google's recognizer needs the microphone
             val heard: (String?) -> Unit = { text -> onHeard(text, followUp) }
@@ -1212,12 +1212,17 @@ class JarvisService : Service() {
             State.WORKING -> Phase.WORKING
         }
         runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(text)) }
+        if (state == State.WORKING) {
+            com.zaswix.agent.display.FloatingTaskWindow.update(this, "Zaswix", text, "LIVE")
+        } else {
+            com.zaswix.agent.display.FloatingTaskWindow.hide()
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) statusListener?.invoke(text)
         else main.post { statusListener?.invoke(text) }
     }
 
     private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL, "Jarvis", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL, "Zaswix", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
@@ -1227,7 +1232,7 @@ class JarvisService : Service() {
             PendingIntent.getService(this, code, Intent(this, JarvisService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_jarvis)
-            .setContentTitle("Jarvis")
+            .setContentTitle("Zaswix")
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

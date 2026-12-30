@@ -40,18 +40,36 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
      * provider couldn't be reached or refused, so the caller can fall back to a local voice.
      * Neither runs if the speech is interrupted.
      */
-    fun speak(config: CloudVoiceConfig, text: String, speed: Float, onDone: () -> Unit, onFail: (String) -> Unit) {
+    fun speak(
+        config: CloudVoiceConfig,
+        text: String,
+        speed: Float,
+        onDone: () -> Unit,
+        onFail: (String) -> Unit,
+    ) = speakAttempt(config, text, speed, emptySet(), onDone, onFail)
+
+    private fun speakAttempt(
+        config: CloudVoiceConfig,
+        text: String,
+        speed: Float,
+        triedModels: Set<String>,
+        onDone: () -> Unit,
+        onFail: (String) -> Unit,
+    ) {
         val ticket = AudioOut.interrupt()
         call?.cancel()
         if (config.id == "gemini" && GeminiModels.isAuto(config.model)) {
             val known = GeminiModels.cachedSpeech(config.apiKey)
-            if (known != null) return speak(config.copy(model = known), text, speed, onDone, onFail)
-            // The first time, ask Google which speech model the key can use (off the main thread), then speak with it.
+            if (known != null && known !in triedModels) {
+                return speakAttempt(config.copy(model = known), text, speed, triedModels, onDone, onFail)
+            }
             worker.execute {
-                val picked = runCatching { GeminiModels.resolveSpeech(http, config.baseUrl, config.apiKey) }
+                val picked = runCatching { GeminiModels.resolveSpeech(http, config.baseUrl, config.apiKey, triedModels) }
                 main.post {
                     if (!AudioOut.isCurrent(ticket)) return@post
-                    picked.onSuccess { speak(config.copy(model = it), text, speed, onDone, onFail) }.onFailure {
+                    picked.onSuccess {
+                        speakAttempt(config.copy(model = it), text, speed, triedModels, onDone, onFail)
+                    }.onFailure {
                         val error = "${name(config)}: couldn't pick a speech model. ${it.message.orEmpty()}".trim()
                         lastError = error
                         onFail(error)
@@ -85,11 +103,22 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
         }
         main.postDelayed(timeout, if (config.id == "gemini") GEMINI_FIRST_AUDIO_TIMEOUT_MS else FIRST_AUDIO_TIMEOUT_MS)
         worker.execute {
+            var retryModel: String? = null
             val failure = try {
                 if (!AudioOut.isCurrent(ticket) || c.isCanceled()) return@execute
                 c.execute().use { response ->
                     if (!response.isSuccessful) {
-                        problem(config, response.code, response.body?.string().orEmpty())
+                        val body = response.body?.string().orEmpty()
+                        if (config.id == "gemini" && (response.code == 429 || response.code == 404) && triedModels.size < 2) {
+                            if (response.code == 429) {
+                                val limit = GeminiModels.parseLimit(body, response.header("Retry-After"))
+                                GeminiModels.markLimited(config.apiKey, config.model, limit.retryAfterMs ?: 60_000L)
+                            } else {
+                                GeminiModels.markUnavailable(config.apiKey, config.model)
+                            }
+                            retryModel = GeminiModels.alternativeSpeech(http, config.baseUrl, config.apiKey, config.model, triedModels)
+                        }
+                        problem(config, response.code, body)
                     } else if (config.id == "gemini") {
                         // Gemini sends the whole clip at once, as base64 inside JSON.
                         val (pcm, clipRate) = geminiAudio(response.body?.string().orEmpty())
@@ -118,6 +147,11 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
             }
             main.post {
                 if (AudioOut.isCurrent(ticket) && !c.isCanceled()) {
+                    val alt = retryModel
+                    if (failure != null && alt != null) {
+                        speakAttempt(config.copy(model = alt), text, speed, triedModels + config.model, onDone, onFail)
+                        return@post
+                    }
                     lastError = failure
                     if (failure == null) onDone() else onFail(failure)
                 }
@@ -265,7 +299,7 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
     companion object {
         private const val FIRST_AUDIO_TIMEOUT_MS = 1500L
         /** Gemini makes the whole clip before sending any of it, so its first sound comes later. */
-        private const val GEMINI_FIRST_AUDIO_TIMEOUT_MS = 8000L
+        private const val GEMINI_FIRST_AUDIO_TIMEOUT_MS = 12000L
 
         /** The 16-bit PCM in a Gemini speech response, and its sample rate when the response gives one. */
         fun geminiAudio(body: String): Pair<ByteArray, Int?> {

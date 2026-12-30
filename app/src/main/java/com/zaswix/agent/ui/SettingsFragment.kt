@@ -94,8 +94,17 @@ class SettingsFragment : Fragment() {
         ui.followUpSwitch.setOnCheckedChangeListener { _, v -> settings.followUp = v }
 
 
-        // Permissions
-        refreshers += Setup.bindRows(activity, ui.permissionRows, listOf(Setup.Item.MICROPHONE, Setup.Item.PHONE_CONTROL, Setup.Item.BACKGROUND))
+        // Permissions (includes Floating Overlay for Avatar & Task Window)
+        refreshers += Setup.bindRows(
+            activity,
+            ui.permissionRows,
+            listOf(Setup.Item.MICROPHONE, Setup.Item.PHONE_CONTROL, Setup.Item.OVERLAY, Setup.Item.BACKGROUND),
+        )
+
+        // Tap Gemini voice field to pick from live/curated human voices (Fola, Charon, Kore, Aoede, etc.)
+        ui.cloudVoice.setOnClickListener {
+            if (shownCloud == "gemini") pickGeminiVoice()
+        }
 
         // About you
         ui.notes.setText(settings.personalNotes)
@@ -111,11 +120,45 @@ class SettingsFragment : Fragment() {
         ui.rerunSetup.setOnClickListener {
             startActivity(Intent(requireContext(), OnboardingActivity::class.java))
         }
+        // Zaswix Expressive extras: Themes, Dock style, Floating Avatar, Unlock Helper, Background Screen.
+        runCatching {
+            refreshers += ZaswixExtrasSection.attach(activity, settings, ui.scroll.getChildAt(0) as ViewGroup)
+        }.onFailure { android.util.Log.e("Settings", "could not add the Zaswix extras section", it) }
         // Assistant behaviour: AI mode, voice language, safety and memory switches, on-phone model status.
         runCatching {
             refreshers += AssistantSection.attach(requireContext(), settings, ui.scroll.getChildAt(0) as ViewGroup)
         }.onFailure { android.util.Log.e("Settings", "could not add the Assistant section", it) }
         return ui.root
+    }
+
+    private fun pickGeminiVoice() {
+        val ctx = context ?: return
+        val key = ui.cloudKey.text?.toString()?.trim().orEmpty().ifBlank { settings.geminiApiKey() }
+        val current = ui.cloudVoice.text?.toString()?.trim().orEmpty().ifBlank { settings.geminiLiveVoice }
+        val initial = com.zaswix.agent.ai.GeminiModels.PREBUILT_VOICES
+        Toast.makeText(ctx, "Loading Gemini voices…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val voices = com.zaswix.agent.ai.GeminiModels.fetchVoices(
+                okhttp3.OkHttpClient(),
+                "https://generativelanguage.googleapis.com/v1beta",
+                key,
+            ).ifEmpty { initial }
+            activity?.runOnUiThread {
+                if (!isAdded || _ui == null) return@runOnUiThread
+                val selected = voices.indexOfFirst { it.equals(current, ignoreCase = true) }.coerceAtLeast(0)
+                AlertDialog.Builder(requireContext())
+                    .setTitle(R.string.gemini_voice_picker_title)
+                    .setSingleChoiceItems(voices.toTypedArray(), selected) { dialog, idx ->
+                        val picked = voices[idx]
+                        ui.cloudVoice.setText(picked)
+                        settings.geminiLiveVoice = picked
+                        saveCloudFields()
+                        dialog.dismiss()
+                    }
+                    .setNegativeButton(R.string.cancel, null)
+                    .show()
+            }
+        }.start()
     }
 
     private fun editWakePhrase() {

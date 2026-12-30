@@ -12,8 +12,8 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingHorizontal="18dp"
-        android:paddingTop="24dp"
-        android:paddingBottom="24dp">
+        android:paddingTop="56dp"
+        android:paddingBottom="132dp">
 
         <TextView
             style="@style/Jarvis.PageTitle"

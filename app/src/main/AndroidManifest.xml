@@ -8,7 +8,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- Needed to show the "let Jarvis run in the background" prompt -->
+    <!-- Needed for the customizable floating Zaswix avatar & floating task preview window -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Needed to show the "let Zaswix run in the background" prompt -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Online / offline / automatic AI routing needs to know whether the internet works -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -43,7 +45,7 @@
     <application
         android:name=".JarvisApp"
         android:allowBackup="false"
-        android:label="Jarvis"
+        android:label="Zaswix"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:networkSecurityConfig="@xml/network_security_config"
@@ -101,7 +103,7 @@
         <service
             android:name=".accessibility.JarvisAccessibilityService"
             android:exported="true"
-            android:label="Jarvis phone control"
+            android:label="Zaswix phone control"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
