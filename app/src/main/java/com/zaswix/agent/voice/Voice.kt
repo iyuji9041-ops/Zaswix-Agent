@@ -75,7 +75,20 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
         } else if (config != null && Endpoints.secure(config.baseUrl)) {
             usedCloud = true
             measurable = true
-            cloud.speak(config, text, settings.voiceSpeed, onDone) { speakLocally(text, onDone) }
+            val strictGemini = config.id == "gemini" && settings.geminiVoiceAlwaysOn
+            cloud.speak(config, text, settings.voiceSpeed, onDone) { err ->
+                if (strictGemini) {
+                    // DeepX-style strict API voice lock: never silently drop to robotic SystemVoice.
+                    configurationError = err
+                    android.util.Log.w("Speaker", "Gemini TTS failed (strict lock): $err")
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        android.widget.Toast.makeText(app, err.take(120), android.widget.Toast.LENGTH_SHORT).show()
+                        onDone()
+                    }
+                } else {
+                    speakLocally(text, onDone)
+                }
+            }
         } else {
             if (config != null) configurationError = "Update the voice server address to use HTTPS."
             speakLocally(text, onDone)

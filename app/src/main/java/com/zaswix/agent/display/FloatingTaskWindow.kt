@@ -44,7 +44,7 @@ object FloatingTaskWindow {
     fun update(context: Context, taskTitle: String, stepText: String, badge: String = "LIVE") {
         val app = context.applicationContext
         val settings = Settings(app)
-        if (!settings.floatingTaskWindowEnabled) {
+        if (!settings.floatingTaskWindowEnabled || MainActivity.isForeground) {
             hide()
             return
         }

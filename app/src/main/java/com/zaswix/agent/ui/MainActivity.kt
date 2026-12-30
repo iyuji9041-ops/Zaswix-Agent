@@ -93,10 +93,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        isForeground = true
+        // Never overlap Zaswix's own Home UI, title, Orb, or Send button!
+        FloatingAvatarOverlay.hide()
+        com.zaswix.agent.display.FloatingTaskWindow.hide()
         applyThemeAndDock()
-        if (settings.floatingAvatarEnabled && Setup.isDone(this, Setup.Item.OVERLAY)) {
-            FloatingAvatarOverlay.show(this)
-        }
         val l: (LiveCallManager.Snapshot) -> Unit = { snap ->
             if (!isFinishing && !isDestroyed) updateLiveFab(snap)
         }
@@ -105,8 +106,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        isForeground = false
         liveListener?.let { LiveCallManager.removeListener(it) }
         liveListener = null
+        if (!isFinishing && settings.floatingAvatarEnabled && Setup.isDone(this, Setup.Item.OVERLAY)) {
+            FloatingAvatarOverlay.show(this)
+        }
         super.onPause()
     }
 
@@ -310,5 +315,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_TAB = "tab"
+        @Volatile var isForeground: Boolean = false
     }
 }

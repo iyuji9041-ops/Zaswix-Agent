@@ -104,12 +104,18 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
         main.postDelayed(timeout, if (config.id == "gemini") GEMINI_FIRST_AUDIO_TIMEOUT_MS else FIRST_AUDIO_TIMEOUT_MS)
         worker.execute {
             var retryModel: String? = null
+            var retryVoice: String? = null
             val failure = try {
                 if (!AudioOut.isCurrent(ticket) || c.isCanceled()) return@execute
                 c.execute().use { response ->
                     if (!response.isSuccessful) {
                         val body = response.body?.string().orEmpty()
-                        if (config.id == "gemini" && (response.code == 429 || response.code == 404) && triedModels.size < 2) {
+                        if (config.id == "gemini" && response.code == 400 &&
+                            !config.voice.equals("Charon", ignoreCase = true)
+                        ) {
+                            // REST TTS models only accept the 30 Studio voices (not Live-only voices like Fola).
+                            retryVoice = "Charon"
+                        } else if (config.id == "gemini" && (response.code == 429 || response.code == 404) && triedModels.size < 2) {
                             if (response.code == 429) {
                                 val limit = GeminiModels.parseLimit(body, response.header("Retry-After"))
                                 GeminiModels.markLimited(config.apiKey, config.model, limit.retryAfterMs ?: 60_000L)
@@ -147,6 +153,11 @@ class CloudVoice(client: OkHttpClient = OkHttpClient()) {
             }
             main.post {
                 if (AudioOut.isCurrent(ticket) && !c.isCanceled()) {
+                    val altVoice = retryVoice
+                    if (failure != null && altVoice != null) {
+                        speakAttempt(config.copy(voice = altVoice), text, speed, triedModels, onDone, onFail)
+                        return@post
+                    }
                     val alt = retryModel
                     if (failure != null && alt != null) {
                         speakAttempt(config.copy(model = alt), text, speed, triedModels + config.model, onDone, onFail)

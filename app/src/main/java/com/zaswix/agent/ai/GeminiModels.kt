@@ -185,10 +185,10 @@ object GeminiModels {
         else -> "Gemini is getting too many requests from your key right now. Give it a minute and try again."
     }
 
-    /** Curated Gemini Live / TTS human voices (fallback when `/v1beta/voices` is unreachable). */
+    /** Curated Gemini voices: universal Studio voices first (work on both REST TTS and Live API). */
     val PREBUILT_VOICES: List<String> = listOf(
-        "Fola", "Charon", "Kore", "Aoede", "Puck", "Fenrir",
-        "Leda", "Orus", "Zephyr", "Enceladus", "Umbriel", "Sulafat",
+        "Charon", "Kore", "Puck", "Aoede", "Fenrir", "Orus",
+        "Leda", "Zephyr", "Enceladus", "Umbriel", "Sulafat", "Fola",
     )
 
     /** Ordered production defaults for Gemini Live `BidiGenerateContent` WebSocket. */

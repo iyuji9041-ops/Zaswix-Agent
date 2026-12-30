@@ -134,10 +134,10 @@ class Settings(context: Context) {
 
     // ---- Gemini Live, Hybrid Brain & Background Screen ----
 
-    /** Prebuilt Gemini Live / TTS human voice (default Fola for gemini-live-1). */
+    /** Prebuilt Gemini voice (default Charon — supported by both REST TTS and Gemini Live models). */
     var geminiLiveVoice: String
-        get() = prefs.getString("gemini_live_voice", "Fola") ?: "Fola"
-        set(v) = prefs.edit().putString("gemini_live_voice", v.trim().ifEmpty { "Fola" }).apply()
+        get() = prefs.getString("gemini_live_voice", "Charon") ?: "Charon"
+        set(v) = prefs.edit().putString("gemini_live_voice", v.trim().ifEmpty { "Charon" }).apply()
 
     /** When a Gemini key exists, prefer Gemini human voice even when Antigravity is the brain. */
     var geminiVoiceAlwaysOn: Boolean
@@ -168,7 +168,9 @@ class Settings(context: Context) {
     fun autoConfigureGeminiKey(key: String) {
         val clean = key.trim()
         if (clean.isEmpty()) return
-        val existingVoice = prefs.getString("tts_gemini_voice", "").orEmpty().ifBlank { geminiLiveVoice }
+        val existingVoice = prefs.getString("tts_gemini_voice", "").orEmpty()
+            .takeIf { it.isNotBlank() && !it.equals("Fola", ignoreCase = true) }
+            ?: "Charon"
         prefs.edit()
             .putString("tts_gemini_key", clean)
             .putString("tts_gemini_model", "auto")
