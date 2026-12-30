@@ -113,19 +113,26 @@ object LiveCallManager {
 
         val setupWatchdog = Runnable {
             if (active.get() && snapshot.state == State.CONNECTING) {
-                Log.w(TAG, "Gemini Live setup timed out")
-                publish(Snapshot(State.ERROR, error = "Gemini Live timed out. Check API key / internet."))
+                val attempted = client?.model?.takeIf { it.isNotBlank() } ?: "Gemini Live"
+                Log.w(TAG, "Gemini Live setup timed out on $attempted")
+                publish(Snapshot(State.ERROR, error = "Timed out connecting to $attempted. Check API key / internet."))
                 stop(keepError = true)
             }
         }
-        main.postDelayed(setupWatchdog, 15_000L)
+        main.postDelayed(setupWatchdog, 20_000L)
 
         val wsClient = GeminiLiveClient(
             apiKey = key,
             voiceName = voice,
             listener = object : GeminiLiveClient.Listener {
+                override fun onAttempting(model: String) {
+                    if (!active.get()) return
+                    publish(Snapshot(State.CONNECTING, model = model, caption = "Connecting $model ($voice)…"))
+                }
+
                 override fun onConnected(model: String) {
                     main.removeCallbacks(setupWatchdog)
+                    com.zaswix.agent.ai.GeminiModels.rememberWorkingLive(key, model)
                     publish(Snapshot(State.LISTENING, model = model, caption = "Listening hands-free · $voice"))
                     startMicCapture()
                 }

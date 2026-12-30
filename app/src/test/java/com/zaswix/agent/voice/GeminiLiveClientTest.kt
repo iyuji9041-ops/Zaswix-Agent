@@ -89,4 +89,46 @@ class GeminiLiveClientTest {
         client.handleServerJson("""{"serverContent":{"interrupted":true}}""")
         assertTrue(interrupted)
     }
+
+    @Test fun binaryByteStringSetupCompleteAndAudioAreHandled() {
+        val server = okhttp3.mockwebserver.MockWebServer()
+        val connected = java.util.concurrent.CountDownLatch(1)
+        val audioGot = java.util.concurrent.CountDownLatch(1)
+        var capturedKey: String? = null
+        val realB64 = Base64.encodeToString(byteArrayOf(5, 6, 7, 8, 9, 10), Base64.NO_WRAP)
+        server.enqueue(
+            okhttp3.mockwebserver.MockResponse().withWebSocketUpgrade(
+                object : okhttp3.WebSocketListener() {
+                    override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
+                        capturedKey = response.request.header("x-goog-api-key")
+                    }
+
+                    override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+                        // Google sends setupComplete and modelTurn as BINARY UTF-8 WebSocket frames!
+                        webSocket.send(okio.ByteString.of(*"""{"setupComplete":{}}""".toByteArray(Charsets.UTF_8)))
+                        webSocket.send(okio.ByteString.of(*"""{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"data":"$realB64"}}]}}}""".toByteArray(Charsets.UTF_8)))
+                    }
+                },
+            ),
+        )
+        server.start()
+        try {
+            val client = GeminiLiveClient(
+                apiKey = "secret-key",
+                http = okhttp3.OkHttpClient(),
+                wsEndpoint = server.url("/ws").toString().replaceFirst("http://", "ws://"),
+                listener = object : GeminiLiveClient.Listener {
+                    override fun onConnected(model: String) { connected.countDown() }
+                    override fun onAudioChunk(pcm24k: ByteArray) { audioGot.countDown() }
+                },
+            )
+            client.connect(listOf("gemini-3.8-live"))
+            assertTrue("Binary setupComplete frame should trigger onConnected", connected.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue("Binary audio frame should trigger onAudioChunk", audioGot.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals("secret-key", capturedKey)
+            client.close()
+        } finally {
+            server.shutdown()
+        }
+    }
 }

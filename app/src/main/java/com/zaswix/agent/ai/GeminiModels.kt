@@ -263,18 +263,47 @@ object GeminiModels {
         ).firstOrNull()
     }
 
-    /** Resolved Live model candidate list (always tries `gemini-live-1` first, then discovered alternatives). */
+    /** Pins a Gemini Live model that successfully completed `setupComplete` for [apiKey]. */
+    fun rememberWorkingLive(apiKey: String, model: String) {
+        val clean = model.removePrefix("models/").trim()
+        if (clean.isNotEmpty()) {
+            cache["live:" + keyId(apiKey)] = clean to SystemClock.elapsedRealtime()
+        }
+    }
+
+    /** Resolved Live model candidate list: pinned working model -> key's supported bidi models -> fallback order. */
     fun liveCandidates(http: OkHttpClient?, base: String, apiKey: String): List<String> {
         val out = LinkedHashSet<String>()
-        LIVE_PREFERRED_ORDER.forEach { if (!isUnavailable(apiKey, it) && !isLimited(apiKey, it)) out += it }
-        if (http != null && apiKey.isNotBlank()) {
-            runCatching {
-                val bidi = listModelsByMethod(fastClient(http), base.trimEnd('/').removeSuffix("/openai"), apiKey, "bidiGenerateContent")
-                pickLive(bidi.filterNot { isUnavailable(apiKey, it) || isLimited(apiKey, it) })?.let { out += it }
-                bidi.map { it.removePrefix("models/").trim() }
+        val kId = keyId(apiKey)
+        cache["live:$kId"]?.takeIf { SystemClock.elapsedRealtime() - it.second < CACHE_MS }?.first?.let { pinned ->
+            if (!isUnavailable(apiKey, pinned) && !isLimited(apiKey, pinned)) out += pinned
+        }
+        val discovered: List<String> = if (http != null && apiKey.isNotBlank()) {
+            val cachedList = lists["live:$kId"]?.takeIf { SystemClock.elapsedRealtime() - it.second < CACHE_MS }?.first
+            cachedList ?: runCatching {
+                val quick = http.newBuilder()
+                    .followRedirects(false)
+                    .connectTimeout(4, TimeUnit.SECONDS)
+                    .readTimeout(5, TimeUnit.SECONDS)
+                    .build()
+                val found = listModelsByMethod(quick, base.trimEnd('/').removeSuffix("/openai"), apiKey, "bidiGenerateContent")
+                    .map { it.removePrefix("models/").trim() }
                     .filter { "live" in it && "translate" !in it && "transcribe" !in it && "duplex" !in it }
-                    .forEach { if (!isUnavailable(apiKey, it) && !isLimited(apiKey, it)) out += it }
-            }
+                    .distinct()
+                if (found.isNotEmpty()) lists["live:$kId"] = found to SystemClock.elapsedRealtime()
+                found
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        if (discovered.isNotEmpty()) {
+            // Prioritize models this key actually supports, ordered by LIVE_PREFERRED_ORDER.
+            LIVE_PREFERRED_ORDER.forEach { if (it in discovered && !isUnavailable(apiKey, it) && !isLimited(apiKey, it)) out += it }
+            discovered.forEach { if (!isUnavailable(apiKey, it) && !isLimited(apiKey, it)) out += it }
+        }
+        // Only fall back to hardcoded defaults if discovery failed or returned nothing.
+        if (out.isEmpty()) {
+            LIVE_PREFERRED_ORDER.forEach { if (!isUnavailable(apiKey, it) && !isLimited(apiKey, it)) out += it }
         }
         if (out.isEmpty()) out.addAll(LIVE_PREFERRED_ORDER)
         return out.toList()

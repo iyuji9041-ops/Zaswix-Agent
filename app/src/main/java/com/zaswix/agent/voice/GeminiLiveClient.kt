@@ -25,8 +25,10 @@ class GeminiLiveClient(
     private val systemPrompt: String = DEFAULT_PROMPT,
     private val http: OkHttpClient = defaultClient(),
     private val listener: Listener,
+    private val wsEndpoint: String = WS_ENDPOINT,
 ) {
     interface Listener {
+        fun onAttempting(model: String) {}
         fun onConnected(model: String) {}
         fun onAudioChunk(pcm24k: ByteArray) {}
         fun onUserTranscript(text: String) {}
@@ -42,6 +44,7 @@ class GeminiLiveClient(
     private val closedByUser = AtomicBoolean(false)
     private val setupReady = AtomicBoolean(false)
     private val switchingModel = AtomicBoolean(false)
+    private val connectionSeq = java.util.concurrent.atomic.AtomicInteger(0)
     private val triedModels = mutableSetOf<String>()
     private val sawNonZeroAudio = AtomicBoolean(false)
 
@@ -61,50 +64,66 @@ class GeminiLiveClient(
         triedModels += next
         activeModel = next
         switchingModel.set(false)
-        val url = "$WS_ENDPOINT?key=${apiKey.trim()}"
-        val request = Request.Builder().url(url).build()
+        val mySeq = connectionSeq.incrementAndGet()
+        listener.onAttempting(next)
+        val request = Request.Builder()
+            .url(wsEndpoint)
+            .header("x-goog-api-key", apiKey.trim())
+            .build()
         ws = http.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (closedByUser.get()) {
+                if (mySeq != connectionSeq.get() || closedByUser.get()) {
                     webSocket.close(1000, "cancelled")
                     return
                 }
-                // Wait for {"setupComplete": {}} before streaming mic audio!
+                // Wait for {"setupComplete": {}} (often sent as a BINARY UTF-8 frame!) before streaming mic audio.
                 webSocket.send(buildSetupJson(activeModel, voiceName, systemPrompt).toString())
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                if (closedByUser.get()) return
+                if (mySeq != connectionSeq.get() || closedByUser.get()) return
                 handleServerJson(text)
             }
 
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                if (mySeq != connectionSeq.get() || closedByUser.get()) return
+                // Google's BidiGenerateContent v1beta WebSocket sends JSON responses as BINARY UTF-8 frames.
+                handleServerJson(bytes.utf8())
+            }
+
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (closedByUser.get()) return
+                if (mySeq != connectionSeq.get() || closedByUser.get() || switchingModel.get()) return
                 val code = response?.code
-                if (code == 429 || code == 404) {
+                if (code == 429 || code == 404 || code == 400) {
                     if (code == 429) GeminiModels.markLimited(apiKey, activeModel, 60_000L)
-                    else GeminiModels.markUnavailable(apiKey, activeModel)
+                    else if (code == 404) GeminiModels.markUnavailable(apiKey, activeModel)
                     if (tryNextModel(queue)) return
                 }
-                listener.onError(t.message ?: "Live connection failed${code?.let { " (HTTP $it)" } ?: ""}", code)
+                val errBody = runCatching { response?.body?.string().orEmpty().take(120) }.getOrDefault("")
+                val detail = listOfNotNull(
+                    t.message?.takeIf { it.isNotBlank() },
+                    code?.let { "HTTP $it" },
+                    errBody.takeIf { it.isNotBlank() },
+                ).joinToString(" · ").ifBlank { "Live connection failed" }
+                listener.onError(detail, code)
                 listener.onClosed()
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
-                if (!closedByUser.get() && !switchingModel.get()) {
-                    if (code == 1007 || code == 1008 || code == 1013 || code == 1011) {
-                        if (code == 1013) GeminiModels.markLimited(apiKey, activeModel, 60_000L)
-                        if (tryNextModel(queue)) return
-                    }
-                    if (code != 1000) {
-                        val detail = reason.ifBlank { "connection closed" }
-                        listener.onError("Gemini Live ($activeModel) closed ($code): $detail", code)
-                    }
+                if (mySeq != connectionSeq.get() || closedByUser.get() || switchingModel.get()) return
+                if (code == 1007 || code == 1008 || code == 1013 || code == 1011) {
+                    if (code == 1013) GeminiModels.markLimited(apiKey, activeModel, 60_000L)
+                    if (tryNextModel(queue)) return
+                }
+                if (code != 1000) {
+                    val detail = reason.ifBlank { "connection closed" }
+                    listener.onError("Gemini Live ($activeModel) closed ($code): $detail", code)
                 }
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (mySeq != connectionSeq.get()) return
                 setupReady.set(false)
                 if (!switchingModel.get()) listener.onClosed()
             }
@@ -115,7 +134,9 @@ class GeminiLiveClient(
         val next = queue.firstOrNull { it !in triedModels } ?: return false
         switchingModel.set(true)
         setupReady.set(false)
-        ws?.cancel()
+        val old = ws
+        ws = null
+        old?.cancel()
         connect(queue)
         return true
     }
