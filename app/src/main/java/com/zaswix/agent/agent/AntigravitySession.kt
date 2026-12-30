@@ -57,7 +57,7 @@ class AntigravitySession(
                 prompt = prompt,
                 conversationId = conversationId,
                 model = config.model.ifBlank { "auto" },
-                effort = config.effort,
+                effort = config.effort.ifBlank { "low" },
                 isCancelled = { cancelled },
                 onDelta = { delta ->
                     if (tools.isEmpty()) {
