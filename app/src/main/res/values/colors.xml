@@ -1,15 +1,16 @@
 <resources>
-    <color name="bg">#0F0F10</color>
-    <color name="surface">#18181A</color>
-    <color name="surface_high">#222225</color>
-    <color name="stroke">#2C2C30</color>
-    <color name="accent">#F2F2F2</color>
-    <color name="on_accent">#111112</color>
-    <color name="accent_dim">#66F2F2F2</color>
-    <color name="accent_faint">#1FF2F2F2</color>
-    <color name="text">#F2F2F2</color>
-    <color name="text_dim">#8E8E93</color>
-    <color name="ok">#5FBF7F</color>
-    <color name="warn">#D9A44A</color>
+    <!-- Material 3 Expressive Obsidian AMOLED defaults (exact tokens from Zaswix HTML mockup) -->
+    <color name="bg">#09090B</color>
+    <color name="surface">#141418</color>
+    <color name="surface_high">#26262D</color>
+    <color name="stroke">#1CFFFFFF</color>
+    <color name="accent">#F4F4F7</color>
+    <color name="on_accent">#0F0F13</color>
+    <color name="accent_dim">#66F4F4F7</color>
+    <color name="accent_faint">#24F4F4F7</color>
+    <color name="text">#F4F4F7</color>
+    <color name="text_dim">#9B9BA6</color>
+    <color name="ok">#54B878</color>
+    <color name="warn">#E3A73E</color>
     <color name="danger">#E5534B</color>
 </resources>

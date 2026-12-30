@@ -1212,6 +1212,11 @@ class JarvisService : Service() {
             State.WORKING -> Phase.WORKING
         }
         runCatching { getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification(text)) }
+        if (state == State.WORKING) {
+            com.zaswix.agent.display.FloatingTaskWindow.update(this, "Zaswix", text, "LIVE")
+        } else {
+            com.zaswix.agent.display.FloatingTaskWindow.hide()
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) statusListener?.invoke(text)
         else main.post { statusListener?.invoke(text) }
     }

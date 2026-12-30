@@ -14,8 +14,8 @@
         android:focusableInTouchMode="true"
         android:orientation="vertical"
         android:paddingHorizontal="18dp"
-        android:paddingTop="24dp"
-        android:paddingBottom="24dp">
+        android:paddingTop="56dp"
+        android:paddingBottom="132dp">
 
         <TextView
             style="@style/Jarvis.PageTitle"
@@ -254,9 +254,10 @@
                     android:valueTo="1.5"
                     app:labelBehavior="gone"
                     app:tickVisible="false"
+                    app:trackHeight="12dp"
                     app:thumbColor="@color/accent"
                     app:trackColorActive="@color/accent"
-                    app:trackColorInactive="@color/stroke" />
+                    app:trackColorInactive="@color/surface_high" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/previewButton"
