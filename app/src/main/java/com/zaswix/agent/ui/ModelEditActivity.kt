@@ -65,7 +65,7 @@ class ModelEditActivity : AppCompatActivity() {
             ui.primarySwitch.isChecked = settings.primaryId == start.id
         } else {
             applyPresetDefaults(preset, previous = null)
-            ui.effortChips.select("medium")
+            ui.effortChips.select(if (preset.kind == ApiKind.ANTIGRAVITY) "low" else "medium")
             ui.primarySwitch.isChecked = settings.profiles().isEmpty()
         }
         ui.providerChips.select(preset.id)
@@ -449,6 +449,13 @@ class ModelEditActivity : AppCompatActivity() {
         val profile = current() ?: return
         settings.saveProfile(profile)
         if (ui.primarySwitch.isChecked) settings.primaryId = profile.id
+        if (profile.providerId == "gemini" && profile.apiKey.isNotBlank()) {
+            settings.autoConfigureGeminiKey(profile.apiKey)
+            Thread {
+                com.zaswix.agent.ai.GeminiModels.warmCatalog(okhttp3.OkHttpClient(), profile.apiKey)
+            }.start()
+            android.widget.Toast.makeText(this, R.string.gemini_auto_enabled, android.widget.Toast.LENGTH_SHORT).show()
+        }
         finish()
     }
 

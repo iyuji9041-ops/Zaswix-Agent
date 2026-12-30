@@ -2,6 +2,7 @@ package com.zaswix.agent.voice
 
 import android.content.Context
 import com.zaswix.agent.CLOUD_VOICES
+import com.zaswix.agent.CloudVoiceConfig
 import com.zaswix.agent.Settings
 import com.zaswix.agent.ai.AiMode
 import com.zaswix.agent.ai.Endpoints
@@ -37,9 +38,20 @@ class Speaker(context: Context, private val offlineOnly: Boolean = false) {
 
     private val kokoroReady get() = Kokoro.isInstalled(app) && !Kokoro.failed
 
-    /** The cloud voice's settings, or null if a cloud voice isn't selected or has no key yet. */
-    private fun cloudConfig() = CLOUD_VOICES.firstOrNull { it.id == settings.voiceEngine }?.let { preset ->
-        settings.cloudVoice(preset.id).takeIf { !preset.needsKey || it.apiKey.isNotBlank() }
+    /** The cloud voice's settings, or null if no cloud voice applies. Auto-uses Gemini when a Gemini key exists and always-on is enabled. */
+    private fun cloudConfig(): CloudVoiceConfig? {
+        val explicit = CLOUD_VOICES.firstOrNull { it.id == settings.voiceEngine }?.let { preset ->
+            settings.cloudVoice(preset.id).takeIf { !preset.needsKey || it.apiKey.isNotBlank() }
+        }
+        if (explicit != null) return explicit
+        if (settings.geminiVoiceAlwaysOn && settings.voiceEngine == "system") {
+            val key = settings.geminiApiKey()
+            if (key.isNotBlank()) {
+                val g = settings.cloudVoice("gemini")
+                return g.copy(apiKey = key, voice = g.voice.ifBlank { settings.geminiLiveVoice })
+            }
+        }
+        return null
     }
 
     /** The last problem with the chosen voice, for Settings. */

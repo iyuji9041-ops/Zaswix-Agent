@@ -185,6 +185,64 @@ object GeminiModels {
         else -> "Gemini is getting too many requests from your key right now. Give it a minute and try again."
     }
 
+    /** Curated Gemini Live / TTS human voices (fallback when `/v1beta/voices` is unreachable). */
+    val PREBUILT_VOICES: List<String> = listOf(
+        "Fola", "Charon", "Kore", "Aoede", "Puck", "Fenrir",
+        "Leda", "Orus", "Zephyr", "Enceladus", "Umbriel", "Sulafat",
+    )
+
+    /** Ordered production defaults for Gemini Live `BidiGenerateContent` WebSocket. */
+    private val LIVE_PREFERRED_ORDER = listOf(
+        "gemini-live-1",
+        "gemini-4-live",
+    )
+
+    /** Pick the best conversational `BidiGenerateContent` Live model among [ids]. */
+    fun pickLive(ids: List<String>): String? {
+        val clean = ids
+            .map { it.removePrefix("models/").trim() }
+            .filter { id ->
+                id.startsWith("gemini-") &&
+                    "translate" !in id &&
+                    "transcribe" !in id &&
+                    "duplex" !in id &&
+                    "live" in id
+            }
+            .distinct()
+        for (preferred in LIVE_PREFERRED_ORDER) {
+            if (preferred in clean) return preferred
+        }
+        return clean.sortedWith(
+            compareBy<String> { if ("preview" in it) 1 else 0 }
+                .thenByDescending { version(it) }
+                .thenBy { it.length },
+        ).firstOrNull()
+    }
+
+    /** Resolved Live model candidate list (always tries `gemini-live-1` first, then discovered alternatives). */
+    fun liveCandidates(http: OkHttpClient?, base: String, apiKey: String): List<String> {
+        val out = LinkedHashSet<String>()
+        LIVE_PREFERRED_ORDER.forEach { if (!isUnavailable(apiKey, it) && !isLimited(apiKey, it)) out += it }
+        if (http != null && apiKey.isNotBlank()) {
+            runCatching {
+                val bidi = listModelsByMethod(fastClient(http), base.trimEnd('/').removeSuffix("/openai"), apiKey, "bidiGenerateContent")
+                pickLive(bidi.filterNot { isUnavailable(apiKey, it) || isLimited(apiKey, it) })?.let { out += it }
+                bidi.map { it.removePrefix("models/").trim() }
+                    .filter { "live" in it && "translate" !in it && "transcribe" !in it && "duplex" !in it }
+                    .forEach { if (!isUnavailable(apiKey, it) && !isLimited(apiKey, it)) out += it }
+            }
+        }
+        if (out.isEmpty()) out.addAll(LIVE_PREFERRED_ORDER)
+        return out.toList()
+    }
+
+    fun isLimited(apiKey: String, model: String): Boolean =
+        (limited[modelKey(apiKey, model)] ?: 0L) > SystemClock.elapsedRealtime()
+
+    fun markLimited(apiKey: String, model: String, forMs: Long = 60_000L) {
+        limited[modelKey(apiKey, model)] = SystemClock.elapsedRealtime() + forMs
+    }
+
     /**
      * The best speech model among [ids] ("gemini-2.5-flash-preview-tts"): stable before preview, the newest version, then
      * Flash (quicker to start talking) before Pro.
@@ -201,19 +259,71 @@ object GeminiModels {
         .firstOrNull()
 
     /** The speech model for a Gemini voice whose model is "auto". [base] is the API address (…/v1beta). */
-    fun resolveSpeech(http: OkHttpClient, base: String, apiKey: String): String {
+    fun resolveSpeech(http: OkHttpClient, base: String, apiKey: String, exclude: Set<String> = emptySet()): String {
         val cacheKey = "tts:" + keyId(apiKey)
         cache[cacheKey]?.let { (model, at) ->
-            if (SystemClock.elapsedRealtime() - at < CACHE_MS && !isUnavailable(apiKey, model)) return model
+            if (SystemClock.elapsedRealtime() - at < CACHE_MS &&
+                model !in exclude && !isUnavailable(apiKey, model) && !isLimited(apiKey, model)
+            ) return model
         }
-        val model = pickSpeech(listModels(fastClient(http), base.trimEnd('/'), apiKey).filterNot { isUnavailable(apiKey, it) })
+        val all = listModels(fastClient(http), base.trimEnd('/'), apiKey)
+            .map { it.removePrefix("models/") }
+            .filterNot { it in exclude || isUnavailable(apiKey, it) }
+        val model = pickSpeech(all.filterNot { isLimited(apiKey, it) })
+            ?: pickSpeech(all)
             ?: throw IOException("This Gemini key has no speech model.")
         cache[cacheKey] = model to SystemClock.elapsedRealtime()
         return model
     }
 
+    /** Another Gemini TTS model for [apiKey] that is not excluded, unavailable, or rate-limited. */
+    fun alternativeSpeech(http: OkHttpClient, base: String, apiKey: String, current: String, exclude: Set<String> = emptySet()): String? {
+        val skip = exclude + current.removePrefix("models/")
+        return runCatching {
+            val all = listModels(fastClient(http), base.trimEnd('/'), apiKey).map { it.removePrefix("models/") }
+            pickSpeech(all.filter { it !in skip && !isUnavailable(apiKey, it) && !isLimited(apiKey, it) })
+        }.getOrNull()
+    }
+
+    /** Fetches prebuilt voice names from `GET /v1beta/voices?type=prebuilt`, falling back to [PREBUILT_VOICES]. */
+    fun fetchVoices(http: OkHttpClient, base: String, apiKey: String): List<String> {
+        if (apiKey.isBlank()) return PREBUILT_VOICES
+        return runCatching {
+            val cleanBase = base.trimEnd('/').removeSuffix("/openai")
+            val request = Request.Builder()
+                .url("$cleanBase/voices?type=prebuilt")
+                .header("x-goog-api-key", apiKey)
+                .get()
+                .build()
+            fastClient(http).newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching PREBUILT_VOICES
+                val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("voices") ?: return@runCatching PREBUILT_VOICES
+                val names = (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                    o.optString("name").ifBlank { o.optString("displayName") }.substringAfterLast('/').trim().takeIf { it.isNotEmpty() }
+                }.distinct()
+                if (names.isEmpty()) PREBUILT_VOICES else (PREBUILT_VOICES + names).distinct().take(40)
+            }
+        }.getOrDefault(PREBUILT_VOICES)
+    }
+
+    /** Pre-warms model discovery right after a user pastes their Gemini key so first chat/voice is instant. */
+    fun warmCatalog(http: OkHttpClient, apiKey: String, base: String = "https://generativelanguage.googleapis.com/v1beta") {
+        val clean = apiKey.trim()
+        if (clean.isEmpty()) return
+        runCatching {
+            val ids = listModels(fastClient(http), base.trimEnd('/').removeSuffix("/openai"), clean).map { it.removePrefix("models/") }
+            if (ids.isNotEmpty()) lists[keyId(clean)] = ids to SystemClock.elapsedRealtime()
+            pick(ids)?.let { cache[keyId(clean)] = it to SystemClock.elapsedRealtime() }
+            pickSpeech(ids)?.let { cache["tts:" + keyId(clean)] = it to SystemClock.elapsedRealtime() }
+        }
+    }
+
     /** The names of the models [apiKey] can use to generate content, from the API at [base] (…/v1beta). */
-    private fun listModels(http: OkHttpClient, base: String, apiKey: String): List<String> {
+    private fun listModels(http: OkHttpClient, base: String, apiKey: String): List<String> =
+        listModelsByMethod(http, base, apiKey, "generateContent")
+
+    private fun listModelsByMethod(http: OkHttpClient, base: String, apiKey: String, method: String): List<String> {
         val request = Request.Builder().url("$base/models?pageSize=1000").header("x-goog-api-key", apiKey).get().build()
         return http.newCall(request).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
@@ -221,7 +331,7 @@ object GeminiModels {
             val models = JSONObject(text).optJSONArray("models") ?: throw IOException("Gemini returned no models.")
             (0 until models.length()).map { models.getJSONObject(it) }.filter { m ->
                 val methods = m.optJSONArray("supportedGenerationMethods")
-                methods == null || (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                methods == null || (0 until methods.length()).any { methods.optString(it) == method }
             }.map { it.optString("name") }
         }
     }
