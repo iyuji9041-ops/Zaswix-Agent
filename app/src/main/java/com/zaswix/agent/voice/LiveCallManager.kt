@@ -71,7 +71,31 @@ object LiveCallManager {
 
     private fun publish(next: Snapshot) {
         snapshot = next
-        main.post { listeners.forEach { it(next) } }
+        main.post {
+            listeners.forEach { it(next) }
+            val a11y = com.zaswix.agent.accessibility.JarvisAccessibilityService.instance
+            if (a11y != null && Settings(a11y).showIsland) {
+                val isl = a11y.island
+                when (next.state) {
+                    State.CONNECTING -> {
+                        isl.working("Gemini Live")
+                        isl.status(next.caption.ifBlank { "Connecting…" })
+                    }
+                    State.LISTENING -> {
+                        isl.listening(partialText = { next.caption }, level = { next.level })
+                    }
+                    State.SPEAKING -> {
+                        isl.speaking(next.caption.ifBlank { "Speaking…" }) { snapshot.level }
+                    }
+                    State.ERROR -> {
+                        if (!next.error.isNullOrBlank()) isl.finish(false, next.error)
+                    }
+                    State.IDLE -> {
+                        if (isl.isShowing && !com.zaswix.agent.service.JarvisService.running) isl.hide()
+                    }
+                }
+            }
+        }
     }
 
     fun toggle(context: Context): Boolean {
@@ -137,9 +161,18 @@ object LiveCallManager {
             canAct = { active.get() },
         )
 
+        val a11yReady = com.zaswix.agent.accessibility.JarvisAccessibilityService.instance != null
+        val liveSystemPrompt = GeminiLiveClient.DEFAULT_PROMPT +
+            "\nDEVICE STATUS: Zaswix phone control (Accessibility) is currently ${if (a11yReady) "ON and ready" else "OFF"}. " +
+            "Screenshots allowed: ${settings.allowScreenshots}."
+
+        val userTranscriptBuf = StringBuilder()
+        var lastTranscriptAtMs = 0L
+
         wsClient = GeminiLiveClient(
             apiKey = key,
             voiceName = voice,
+            systemPrompt = liveSystemPrompt,
             toolsPayload = LiveToolsDispatcher.buildToolsPayload(),
             listener = object : GeminiLiveClient.Listener {
                 override fun onAttempting(model: String) {
@@ -150,8 +183,25 @@ object LiveCallManager {
                 override fun onConnected(model: String) {
                     main.removeCallbacks(setupWatchdog)
                     com.zaswix.agent.ai.GeminiModels.rememberWorkingLive(key, model)
-                    publish(Snapshot(State.LISTENING, model = model, caption = "Listening hands-free · $voice"))
+                    val readyHint = if (com.zaswix.agent.accessibility.JarvisAccessibilityService.instance != null) {
+                        "Listening hands-free · $voice"
+                    } else {
+                        "Listening · Enable Phone control for actions"
+                    }
+                    publish(Snapshot(State.LISTENING, model = model, caption = readyHint))
                     startMicCapture()
+                    // Push one initial screen frame right away so Gemini sees the current screen immediately.
+                    runCatching {
+                        toolExecutor.execute {
+                            val a11y = com.zaswix.agent.accessibility.JarvisAccessibilityService.instance ?: return@execute
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R && settings.allowScreenshots) {
+                                runCatching {
+                                    val (jpeg, _) = a11y.screenshot(maxWidth = 640)
+                                    if (active.get()) wsClient.sendImageFrame(jpeg)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 override fun onAudioChunk(pcm24k: ByteArray) {
@@ -164,9 +214,14 @@ object LiveCallManager {
 
                 override fun onUserTranscript(text: String) {
                     if (!active.get()) return
-                    publish(snapshot.copy(caption = "You: $text"))
                     val now = System.currentTimeMillis()
-                    if (LiveToolsDispatcher.isScreenQuery(text) && now - lastAutoFrameMs > 2000L) {
+                    if (now - lastTranscriptAtMs > 2500L) userTranscriptBuf.clear()
+                    lastTranscriptAtMs = now
+                    if (userTranscriptBuf.isNotEmpty()) userTranscriptBuf.append(' ')
+                    userTranscriptBuf.append(text.trim())
+                    val combined = userTranscriptBuf.toString().takeLast(200)
+                    publish(snapshot.copy(caption = "You: $combined"))
+                    if (LiveToolsDispatcher.isScreenQuery(combined) && now - lastAutoFrameMs > 2000L) {
                         lastAutoFrameMs = now
                         runCatching {
                             toolExecutor.execute {
@@ -200,7 +255,7 @@ object LiveCallManager {
                                     org.json.JSONObject()
                                         .put("id", call.id)
                                         .put("name", call.name)
-                                        .put("response", org.json.JSONObject().put("result", output)),
+                                        .put("response", org.json.JSONObject().put("output", output)),
                                 )
                             }
                             if (active.get()) wsClient.sendToolResponses(responses)
@@ -210,10 +265,12 @@ object LiveCallManager {
 
                 override fun onInterrupted() {
                     flushOutput()
+                    userTranscriptBuf.clear()
                     publish(snapshot.copy(state = State.LISTENING, level = 0f))
                 }
 
                 override fun onTurnComplete() {
+                    userTranscriptBuf.clear()
                     val token = ++speakingResetToken
                     main.postDelayed({
                         if (active.get() && token == speakingResetToken) {

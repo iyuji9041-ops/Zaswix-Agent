@@ -313,4 +313,10 @@
     <string name="pick_model_title">मॉडल चुनें</string>
     <string name="pick_model_empty">कोई मॉडल नहीं मिला। auto रहने दें या हाथ से लिखें।</string>
     <string name="pick_model_fallback_hint">लाइव लिस्ट नहीं मिली; सुझाए गए फ़्री-टियर मॉडल दिखाए जा रहे हैं।</string>
+    <string name="cat_all">सभी</string>
+    <string name="cat_voice">आवाज़</string>
+    <string name="cat_agent">एजेंट</string>
+    <string name="cat_permissions">अनुमतियाँ</string>
+    <string name="cat_appearance">दिखावट</string>
+    <string name="cat_ai_about">AI और अन्य</string>
 </resources>

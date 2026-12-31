@@ -313,4 +313,10 @@
     <string name="pick_model_title">Choose a model</string>
     <string name="pick_model_empty">No models returned. Leave as auto or enter one manually.</string>
     <string name="pick_model_fallback_hint">Couldn\'t fetch live list; showing recommended free-tier models.</string>
+    <string name="cat_all">All</string>
+    <string name="cat_voice">Voice</string>
+    <string name="cat_agent">Agent</string>
+    <string name="cat_permissions">Permissions</string>
+    <string name="cat_appearance">Appearance</string>
+    <string name="cat_ai_about">AI &amp; About</string>
 </resources>

@@ -46,6 +46,7 @@ object FloatingAvatarOverlay {
     private var bubbleWrap: FrameLayout? = null
     private var drawer: LinearLayout? = null
     private var orbView: ArcReactorView? = null
+    private var characterView: ZaswixCharacterView? = null
     private var gifView: ImageView? = null
     private var liveActionLabel: TextView? = null
     private var wm: WindowManager? = null
@@ -183,6 +184,11 @@ object FloatingAvatarOverlay {
             val orb = ArcReactorView(themed).apply {
                 palette = p
                 mode = ArcReactorView.Mode.IDLE
+                visibility = android.view.View.GONE
+            }
+            val character = ZaswixCharacterView(themed).apply {
+                palette = p
+                mode = ZaswixCharacterView.Mode.IDLE
             }
             val gif = ImageView(themed).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
@@ -194,6 +200,7 @@ object FloatingAvatarOverlay {
                 }
             }
             container.addView(orb, FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER))
+            container.addView(character, FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER))
             val inner = (sizePx * 0.72f).toInt()
             container.addView(gif, FrameLayout.LayoutParams(inner, inner, Gravity.CENTER))
 
@@ -261,13 +268,14 @@ object FloatingAvatarOverlay {
             bubbleWrap = container
             drawer = actionDrawer
             orbView = orb
+            characterView = character
             gifView = gif
             params = lp
             drawerOpen = false
             refreshAppearance(app)
             runCatching { windowManager.addView(outer, lp) }
                 .onFailure {
-                    root = null; bubbleWrap = null; drawer = null; orbView = null; gifView = null; params = null
+                    root = null; bubbleWrap = null; drawer = null; orbView = null; characterView = null; gifView = null; params = null
                 }
 
             val listener: (LiveCallManager.Snapshot) -> Unit = { snap ->
@@ -277,6 +285,13 @@ object FloatingAvatarOverlay {
                     LiveCallManager.State.LISTENING -> ArcReactorView.Mode.LISTENING
                     LiveCallManager.State.SPEAKING -> ArcReactorView.Mode.SPEAKING
                     else -> ArcReactorView.Mode.IDLE
+                }
+                characterView?.audioLevel = snap.level
+                characterView?.mode = when (snap.state) {
+                    LiveCallManager.State.CONNECTING -> ZaswixCharacterView.Mode.THINKING
+                    LiveCallManager.State.LISTENING -> ZaswixCharacterView.Mode.LISTENING
+                    LiveCallManager.State.SPEAKING -> ZaswixCharacterView.Mode.SPEAKING
+                    else -> ZaswixCharacterView.Mode.IDLE
                 }
                 liveActionLabel?.text = if (LiveCallManager.isActive) "End" else "Live"
             }
@@ -330,8 +345,11 @@ object FloatingAvatarOverlay {
     fun refreshAppearance(context: Context) {
         val settings = Settings(context)
         val orb = orbView ?: return
+        val character = characterView ?: return
         val gif = gifView ?: return
-        orb.palette = AppThemePalette.forId(settings.appTheme)
+        val pal = AppThemePalette.forId(settings.appTheme)
+        orb.palette = pal
+        character.palette = pal
 
         val path = settings.floatingAvatarPath
         val file = if (path.isNotBlank()) File(path) else null
@@ -344,6 +362,8 @@ object FloatingAvatarOverlay {
                 if (decoded != null) {
                     gif.setImageDrawable(decoded)
                     gif.visibility = android.view.View.VISIBLE
+                    character.visibility = android.view.View.GONE
+                    orb.visibility = android.view.View.VISIBLE
                     orb.avatarBitmap = null
                     if (decoded is AnimatedImageDrawable) decoded.start()
                     return
@@ -351,10 +371,15 @@ object FloatingAvatarOverlay {
             }
             val bmp = loadAvatarBitmap(context)
             gif.visibility = android.view.View.GONE
+            character.visibility = android.view.View.GONE
+            orb.visibility = android.view.View.VISIBLE
             orb.avatarBitmap = bmp
         } else {
+            // Default: expressive real-time animated Zaswix character!
             gif.visibility = android.view.View.GONE
+            orb.visibility = android.view.View.GONE
             orb.avatarBitmap = null
+            character.visibility = android.view.View.VISIBLE
         }
     }
 
@@ -368,6 +393,7 @@ object FloatingAvatarOverlay {
             bubbleWrap = null
             drawer = null
             orbView = null
+            characterView = null
             gifView = null
             liveActionLabel = null
             params = null

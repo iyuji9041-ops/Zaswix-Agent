@@ -61,16 +61,20 @@ class TaskIsland(private val service: AccessibilityService) {
     /** Jarvis heard "Hey Jarvis" (or asked a question) and is listening. */
     fun listening(partialText: (() -> String)? = null, level: (() -> Float)? = null) {
         mode = Mode.LISTENING
+        speaking = false
+        ui?.island?.speechLevel = null
         partial = partialText
         micLevel = level
         if (task == null) status = "" // during a task, keep showing the question being answered
         render()
     }
 
-    /** Jarvis is working on [task] (null keeps the current task, e.g. after asking a question). */
+    /** Zaswix is working on [task] (null keeps the current task, e.g. after asking a question). */
     fun working(task: String? = null) {
         if (task != null) this.task = task
         mode = Mode.WORKING
+        speaking = false
+        ui?.island?.speechLevel = null
         partial = null
         micLevel = null
         render()
@@ -100,11 +104,15 @@ class TaskIsland(private val service: AccessibilityService) {
         ui?.island?.speechLevel = level
         ui?.islandBars?.level = level
         ui?.expBars?.level = level
+        ui?.islandCharacter?.levelProvider = level
+        ui?.expCharacter?.levelProvider = level
     }
 
     fun speakingDone() {
         speaking = false
         ui?.island?.speechLevel = null
+        ui?.islandCharacter?.levelProvider = null
+        ui?.expCharacter?.levelProvider = null
         render()
         scheduleDismiss()
     }
@@ -136,24 +144,38 @@ class TaskIsland(private val service: AccessibilityService) {
         val b = ui ?: create() ?: return
         val done = mode == Mode.DONE || mode == Mode.FAILED
 
-        b.islandOrb.visibility = if (done) View.GONE else View.VISIBLE
+        b.islandCharacter.visibility = if (done) View.GONE else View.VISIBLE
+        b.islandOrb.visibility = View.GONE
         b.islandResult.visibility = if (done) View.VISIBLE else View.GONE
         if (done) {
             b.islandResult.setImageResource(if (mode == Mode.DONE) R.drawable.ic_check else R.drawable.ic_stop)
             b.islandResult.imageTintList = ColorStateList.valueOf(service.color(if (mode == Mode.DONE) R.color.ok else R.color.warn))
         }
+        val charMode = when {
+            speaking -> ZaswixCharacterView.Mode.SPEAKING
+            mode == Mode.LISTENING -> ZaswixCharacterView.Mode.LISTENING
+            mode == Mode.WORKING -> ZaswixCharacterView.Mode.THINKING
+            else -> ZaswixCharacterView.Mode.IDLE
+        }
+        val palette = AppThemePalette.forId(com.zaswix.agent.Settings(service).appTheme)
+        b.islandCharacter.palette = palette
+        b.islandCharacter.mode = charMode
+        b.expCharacter.palette = palette
+        b.expCharacter.mode = charMode
         val orbMode = if (mode == Mode.LISTENING) ArcReactorView.Mode.LISTENING else ArcReactorView.Mode.WORKING
         b.islandOrb.mode = orbMode
         b.expOrb.mode = if (done) ArcReactorView.Mode.IDLE else orbMode
 
         val heard = partial?.invoke().orEmpty()
-        b.islandText.text = when {
+        val caption = when {
             mode == Mode.LISTENING -> heard.ifEmpty { service.getString(R.string.island_listening) }
             status.isNotEmpty() -> status
             else -> task ?: service.getString(R.string.island_working)
         }
+        b.islandText.text = caption
+        b.islandCcBadge.visibility = if (speaking || (mode == Mode.LISTENING && heard.isNotEmpty())) View.VISIBLE else View.GONE
 
-        // Sound bars: your voice while listening, Jarvis's while speaking.
+        // Sound bars: your voice while listening, Zaswix's while speaking.
         val showBars = mode == Mode.LISTENING || speaking
         b.islandBars.visibility = if (showBars) View.VISIBLE else View.GONE
         b.expBars.visibility = if (showBars) View.VISIBLE else View.GONE
@@ -161,6 +183,8 @@ class TaskIsland(private val service: AccessibilityService) {
             val mic = micLevel?.let { m -> { m() as Float? } }
             b.islandBars.level = mic
             b.expBars.level = mic
+            b.islandCharacter.levelProvider = mic
+            b.expCharacter.levelProvider = mic
         }
 
         b.expState.text = when {

@@ -128,7 +128,82 @@ class SettingsFragment : Fragment() {
         runCatching {
             refreshers += AssistantSection.attach(requireContext(), settings, ui.scroll.getChildAt(0) as ViewGroup)
         }.onFailure { android.util.Log.e("Settings", "could not add the Assistant section", it) }
+        attachCategoryBar(ui.scroll.getChildAt(0) as ViewGroup)
         return ui.root
+    }
+
+    private fun attachCategoryBar(container: ViewGroup) {
+        val ctx = requireContext()
+        val p = AppThemePalette.forId(settings.appTheme)
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val headerCategories = mapOf(
+            getString(R.string.voice) to "voice",
+            getString(R.string.section_listening) to "agent",
+            getString(R.string.section_permissions) to "permissions",
+            getString(R.string.section_appearance) to "appearance",
+            getString(R.string.section_floating_agent) to "agent",
+            getString(R.string.section_background_screen) to "agent",
+            getString(R.string.section_about_you) to "about",
+        )
+        val categorized = mutableListOf<Pair<View, String>>()
+        var activeCat = "all"
+        for (i in 1 until container.childCount) {
+            val child = container.getChildAt(i)
+            val txt = (child as? android.widget.TextView)?.text?.toString()
+            val mapped = if (txt != null) headerCategories[txt] else null
+            if (mapped != null) {
+                activeCat = mapped
+            } else if (child.id == R.id.rerunSetup || child.findViewById<View>(R.id.aiModeChips) != null) {
+                activeCat = "about"
+            }
+            categorized += child to activeCat
+        }
+
+        val chips = com.google.android.material.chip.ChipGroup(ctx).apply {
+            isSingleSelection = true
+            isSelectionRequired = true
+            isSingleLine = true
+            chipSpacingHorizontal = dp(6)
+        }
+        val categories = listOf(
+            "all" to R.string.cat_all,
+            "voice" to R.string.cat_voice,
+            "agent" to R.string.cat_agent,
+            "permissions" to R.string.cat_permissions,
+            "appearance" to R.string.cat_appearance,
+            "about" to R.string.cat_ai_about,
+        )
+        fun applyFilter(cat: String) {
+            categorized.forEach { (view, vCat) ->
+                view.visibility = if (cat == "all" || vCat == cat) View.VISIBLE else View.GONE
+            }
+            ui.scroll.scrollTo(0, 0)
+        }
+        categories.forEachIndexed { idx, (id, labelRes) ->
+            chips.addView(com.google.android.material.chip.Chip(ctx).apply {
+                setText(labelRes)
+                isCheckable = true
+                tag = id
+                isChecked = idx == 0
+                chipCornerRadius = dp(999).toFloat()
+                setTextColor(p.onSurface)
+                setOnClickListener { applyFilter(id) }
+            })
+        }
+        val bar = android.widget.HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(12)
+                bottomMargin = dp(4)
+            }
+            addView(chips)
+        }
+        container.addView(bar, 1)
     }
 
     private fun pickGeminiVoice() {

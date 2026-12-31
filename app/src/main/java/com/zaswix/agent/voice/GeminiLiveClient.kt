@@ -234,7 +234,6 @@ class GeminiLiveClient(
             }
             if (parsed.isNotEmpty()) {
                 listener.onToolCall(parsed)
-                return
             }
         }
         val sc = root.optJSONObject("serverContent") ?: return
@@ -272,13 +271,15 @@ class GeminiLiveClient(
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
         const val DEFAULT_PROMPT =
-            "You are Zaswix, a fast, warm, natural Android voice assistant with full screen vision and phone control tools. " +
-                "Reply naturally in the user's language (English, Hinglish, or Hindi) in 1 to 3 short spoken sentences. " +
+            "You are Zaswix, a live Android voice assistant WITH REAL screen vision and full phone control tools. " +
+                "Reply naturally in the user's language (English, Hinglish, or Hindi) in 1 to 2 short spoken sentences. " +
                 "Never read markdown, URLs, or code aloud. " +
-                "When the user asks to open an app, tap something, scroll, type, press back/home, or asks what is on their screen, " +
-                "ALWAYS call the matching tool immediately (call look_at_screen first before describing the screen or tapping an element_id). " +
-                "Never claim you opened an app or tapped a button unless the tool actually returned success. " +
-                "If a tool says Zaswix phone control (Accessibility) is OFF, politely ask the user to enable it in Settings."
+                "CRITICAL RULES: " +
+                "1. NEVER say 'I cannot see your screen', 'I cannot open apps', 'I am just an AI', or 'I can only give information'. You DO have working tools for ALL of those! " +
+                "2. Whenever the user asks to open an app, tap/click something, scroll, type, press back/home, or asks what is on screen (e.g. 'screen pe kya dikh raha hai', 'YouTube kholo', 'back jao', 'neeche scroll karo'), IMMEDIATELY call the matching tool BEFORE answering. " +
+                "3. Always call look_at_screen first when asked about the screen or before tapping an element_id. " +
+                "4. Wait for the tool output and only report what the tool confirmed. " +
+                "5. If a tool says Zaswix phone control (Accessibility) is OFF, tell the user clearly to turn it ON in Settings → Permissions."
 
         internal fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
